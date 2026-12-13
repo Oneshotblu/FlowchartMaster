@@ -1,0 +1,622 @@
+{
+  "format": "organigram-project",
+  "version": 1,
+  "meta": {
+    "name": "Processo ordine",
+    "category": "Flowcharts",
+    "author": "",
+    "description": "",
+    "tags": "",
+    "created": "2026-11-20 01:02:46",
+    "modified": "2026-11-20 01:02:46"
+  },
+  "diagrams": [
+    {
+      "id": 1,
+      "name": "Processo ordine",
+      "kind": "Flowchart",
+      "nodes": [
+        {
+          "id": 1,
+          "shape": "Terminal",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 170.0,
+          "h": 50.0,
+          "text": "Ordine ricevuto",
+          "style": {
+            "fill": [
+              94,
+              53,
+              177,
+              255
+            ],
+            "border": [
+              71,
+              40,
+              133,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 2,
+          "shape": "Rect",
+          "x": 0.0,
+          "y": 100.0,
+          "w": 170.0,
+          "h": 60.0,
+          "text": "Verifica disponibilità",
+          "style": {
+            "fill": [
+              0,
+              137,
+              123,
+              255
+            ],
+            "border": [
+              0,
+              103,
+              92,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 3,
+          "shape": "Diamond",
+          "x": 0.0,
+          "y": 200.0,
+          "w": 170.0,
+          "h": 90.0,
+          "text": "Disponibile?",
+          "style": {
+            "fill": [
+              3,
+              155,
+              229,
+              255
+            ],
+            "border": [
+              2,
+              116,
+              172,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 4,
+          "shape": "Rect",
+          "x": -150.0,
+          "y": 340.0,
+          "w": 170.0,
+          "h": 60.0,
+          "text": "Prepara spedizione",
+          "style": {
+            "fill": [
+              0,
+              137,
+              123,
+              255
+            ],
+            "border": [
+              0,
+              103,
+              92,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 5,
+          "shape": "Parallelogram",
+          "x": 150.0,
+          "y": 340.0,
+          "w": 190.0,
+          "h": 60.0,
+          "text": "Ordine al fornitore",
+          "style": {
+            "fill": [
+              255,
+              179,
+              0,
+              255
+            ],
+            "border": [
+              191,
+              134,
+              0,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              25,
+              30,
+              38,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 6,
+          "shape": "Database",
+          "x": 400.0,
+          "y": 330.0,
+          "w": 110.0,
+          "h": 80.0,
+          "text": "Gestionale",
+          "style": {
+            "fill": [
+              255,
+              179,
+              0,
+              255
+            ],
+            "border": [
+              191,
+              134,
+              0,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              25,
+              30,
+              38,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 7,
+          "shape": "Document",
+          "x": -150.0,
+          "y": 440.0,
+          "w": 170.0,
+          "h": 70.0,
+          "text": "DDT",
+          "style": {
+            "fill": [
+              255,
+              179,
+              0,
+              255
+            ],
+            "border": [
+              191,
+              134,
+              0,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              25,
+              30,
+              38,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 8,
+          "shape": "Terminal",
+          "x": -150.0,
+          "y": 560.0,
+          "w": 170.0,
+          "h": 50.0,
+          "text": "Ordine spedito",
+          "style": {
+            "fill": [
+              94,
+              53,
+              177,
+              255
+            ],
+            "border": [
+              71,
+              40,
+              133,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        }
+      ],
+      "edges": [
+        {
+          "id": 9,
+          "from": 1,
+          "to": 2,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 10,
+          "from": 2,
+          "to": 3,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 11,
+          "from": 3,
+          "to": 4,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "sì",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 12,
+          "from": 3,
+          "to": 5,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "no",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 13,
+          "from": 5,
+          "to": 6,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 14,
+          "from": 4,
+          "to": 7,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 15,
+          "from": 7,
+          "to": 8,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 16,
+          "from": 5,
+          "to": 2,
+          "from_side": "Top",
+          "to_side": "Right",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "merce arrivata",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        }
+      ],
+      "background": [
+        248,
+        249,
+        252,
+        255
+      ],
+      "grid": 10.0,
+      "show_grid": true,
+      "snap": true,
+      "layout": {
+        "algo": "Layered",
+        "direction": "TopDown",
+        "h_gap": 30.0,
+        "v_gap": 60.0,
+        "auto": false
+      },
+      "theme": "modern",
+      "next_id": 17,
+      "description": "",
+      "reference": null
+    }
+  ],
+  "images": {},
+  "history": []
+}

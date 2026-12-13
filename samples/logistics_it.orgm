@@ -1,0 +1,622 @@
+{
+  "format": "organigram-project",
+  "version": 1,
+  "meta": {
+    "name": "Produzione e logistica",
+    "category": "Flowcharts",
+    "author": "",
+    "description": "",
+    "tags": "",
+    "created": "2026-11-20 01:02:47",
+    "modified": "2026-11-20 01:02:47"
+  },
+  "diagrams": [
+    {
+      "id": 1,
+      "name": "Produzione e logistica",
+      "kind": "Flowchart",
+      "nodes": [
+        {
+          "id": 1,
+          "shape": "Parallelogram",
+          "x": 0.0,
+          "y": 14.0,
+          "w": 170.0,
+          "h": 62.0,
+          "text": "Materie prime",
+          "style": {
+            "fill": [
+              255,
+              152,
+              0,
+              255
+            ],
+            "border": [
+              33,
+              33,
+              33,
+              255
+            ],
+            "border_width": 2.0,
+            "border_dash": "Solid",
+            "corner_radius": 0.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              25,
+              30,
+              38,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": "package",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 2,
+          "shape": "Rect",
+          "x": 230.0,
+          "y": 14.0,
+          "w": 170.0,
+          "h": 62.0,
+          "text": "Accettazione e controllo",
+          "style": {
+            "fill": [
+              69,
+              90,
+              100,
+              255
+            ],
+            "border": [
+              33,
+              33,
+              33,
+              255
+            ],
+            "border_width": 2.0,
+            "border_dash": "Solid",
+            "corner_radius": 0.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": "check",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 3,
+          "shape": "Database",
+          "x": 460.0,
+          "y": 14.0,
+          "w": 170.0,
+          "h": 62.0,
+          "text": "Magazzino MP",
+          "style": {
+            "fill": [
+              255,
+              152,
+              0,
+              255
+            ],
+            "border": [
+              33,
+              33,
+              33,
+              255
+            ],
+            "border_width": 2.0,
+            "border_dash": "Solid",
+            "corner_radius": 0.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              25,
+              30,
+              38,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": "database",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 4,
+          "shape": "Rect",
+          "x": 690.0,
+          "y": 14.0,
+          "w": 170.0,
+          "h": 62.0,
+          "text": "Lavorazione",
+          "style": {
+            "fill": [
+              69,
+              90,
+              100,
+              255
+            ],
+            "border": [
+              33,
+              33,
+              33,
+              255
+            ],
+            "border_width": 2.0,
+            "border_dash": "Solid",
+            "corner_radius": 0.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": "gear",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 5,
+          "shape": "Rect",
+          "x": 920.0,
+          "y": 14.0,
+          "w": 170.0,
+          "h": 62.0,
+          "text": "Assemblaggio",
+          "style": {
+            "fill": [
+              69,
+              90,
+              100,
+              255
+            ],
+            "border": [
+              33,
+              33,
+              33,
+              255
+            ],
+            "border_width": 2.0,
+            "border_dash": "Solid",
+            "corner_radius": 0.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": "wrench",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 6,
+          "shape": "Diamond",
+          "x": 1150.0,
+          "y": 0.0,
+          "w": 170.0,
+          "h": 90.0,
+          "text": "Collaudo OK?",
+          "style": {
+            "fill": [
+              255,
+              193,
+              7,
+              255
+            ],
+            "border": [
+              33,
+              33,
+              33,
+              255
+            ],
+            "border_width": 2.0,
+            "border_dash": "Solid",
+            "corner_radius": 0.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              25,
+              30,
+              38,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": "check",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 7,
+          "shape": "Rect",
+          "x": 1380.0,
+          "y": 14.0,
+          "w": 170.0,
+          "h": 62.0,
+          "text": "Imballaggio",
+          "style": {
+            "fill": [
+              69,
+              90,
+              100,
+              255
+            ],
+            "border": [
+              33,
+              33,
+              33,
+              255
+            ],
+            "border_width": 2.0,
+            "border_dash": "Solid",
+            "corner_radius": 0.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": "package",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 8,
+          "shape": "Terminal",
+          "x": 1610.0,
+          "y": 14.0,
+          "w": 170.0,
+          "h": 62.0,
+          "text": "Spedizione",
+          "style": {
+            "fill": [
+              38,
+              50,
+              56,
+              255
+            ],
+            "border": [
+              33,
+              33,
+              33,
+              255
+            ],
+            "border_width": 2.0,
+            "border_dash": "Solid",
+            "corner_radius": 0.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": "truck",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        }
+      ],
+      "edges": [
+        {
+          "id": 9,
+          "from": 1,
+          "to": 2,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            33,
+            33,
+            33,
+            255
+          ],
+          "width": 2.2,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 10,
+          "from": 2,
+          "to": 3,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            33,
+            33,
+            33,
+            255
+          ],
+          "width": 2.2,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 11,
+          "from": 3,
+          "to": 4,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            33,
+            33,
+            33,
+            255
+          ],
+          "width": 2.2,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 12,
+          "from": 4,
+          "to": 5,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            33,
+            33,
+            33,
+            255
+          ],
+          "width": 2.2,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 13,
+          "from": 5,
+          "to": 6,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            33,
+            33,
+            33,
+            255
+          ],
+          "width": 2.2,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 14,
+          "from": 6,
+          "to": 7,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            33,
+            33,
+            33,
+            255
+          ],
+          "width": 2.2,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 15,
+          "from": 7,
+          "to": 8,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            33,
+            33,
+            33,
+            255
+          ],
+          "width": 2.2,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 16,
+          "from": 6,
+          "to": 5,
+          "from_side": "Bottom",
+          "to_side": "Bottom",
+          "routing": "Orthogonal",
+          "color": [
+            33,
+            33,
+            33,
+            255
+          ],
+          "width": 2.2,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "no – rilavora",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        }
+      ],
+      "background": [
+        236,
+        236,
+        232,
+        255
+      ],
+      "grid": 10.0,
+      "show_grid": true,
+      "snap": true,
+      "layout": {
+        "algo": "Layered",
+        "direction": "LeftRight",
+        "h_gap": 30.0,
+        "v_gap": 60.0,
+        "auto": false
+      },
+      "theme": "industrial",
+      "next_id": 17,
+      "description": "",
+      "reference": null
+    }
+  ],
+  "images": {},
+  "history": []
+}

@@ -1,0 +1,21 @@
+# Build output
+target/
+dist/
+
+# Screenshots made by --screenshot / --setup-screenshot
+shots/
+
+# Portable-mode data (settings, recovery, recent projects)
+portable_data/
+
+# Task notes
+TASK*.md
+
+# Debug symbols
+*.pdb
+
+# Editor and OS junk
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

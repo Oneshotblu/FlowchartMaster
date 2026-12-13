@@ -1,0 +1,625 @@
+{
+  "format": "organigram-project",
+  "version": 1,
+  "meta": {
+    "name": "Project organisation",
+    "category": "Org charts",
+    "author": "",
+    "description": "",
+    "tags": "",
+    "created": "2026-11-20 01:02:46",
+    "modified": "2026-11-20 01:02:46"
+  },
+  "diagrams": [
+    {
+      "id": 1,
+      "name": "Project organisation",
+      "kind": "OrgChart",
+      "nodes": [
+        {
+          "id": 1,
+          "shape": "OrgCard",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 190.0,
+          "h": 76.0,
+          "text": "",
+          "style": {
+            "fill": [
+              94,
+              53,
+              177,
+              255
+            ],
+            "border": [
+              71,
+              40,
+              133,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": {
+            "name": "Laura Bianchi",
+            "title": "Project Sponsor",
+            "department": "",
+            "area": "",
+            "manager": "",
+            "description": "",
+            "responsibilities": "",
+            "contact": "",
+            "employment": "",
+            "status": "Occupied",
+            "show_department": true,
+            "show_contact": false,
+            "assistant": false
+          },
+          "icon": "star",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 2,
+          "shape": "OrgCard",
+          "x": 0.0,
+          "y": 136.0,
+          "w": 190.0,
+          "h": 76.0,
+          "text": "",
+          "style": {
+            "fill": [
+              0,
+              137,
+              123,
+              255
+            ],
+            "border": [
+              0,
+              103,
+              92,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": {
+            "name": "Teresa Bassi",
+            "title": "Project Manager",
+            "department": "",
+            "area": "",
+            "manager": "Project Sponsor - Laura Bianchi",
+            "description": "",
+            "responsibilities": "",
+            "contact": "",
+            "employment": "",
+            "status": "Occupied",
+            "show_department": true,
+            "show_contact": false,
+            "assistant": false
+          },
+          "icon": "flag",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 3,
+          "shape": "OrgCard",
+          "x": -440.0,
+          "y": 272.0,
+          "w": 190.0,
+          "h": 76.0,
+          "text": "",
+          "style": {
+            "fill": [
+              3,
+              155,
+              229,
+              255
+            ],
+            "border": [
+              2,
+              116,
+              172,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": {
+            "name": "Ugo Pellegrini",
+            "title": "PMO",
+            "department": "",
+            "area": "",
+            "manager": "Project Manager - Teresa Bassi",
+            "description": "",
+            "responsibilities": "",
+            "contact": "",
+            "employment": "",
+            "status": "Temporary",
+            "show_department": true,
+            "show_contact": false,
+            "assistant": false
+          },
+          "icon": "chart",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 6,
+          "shape": "OrgCard",
+          "x": -220.0,
+          "y": 272.0,
+          "w": 190.0,
+          "h": 76.0,
+          "text": "",
+          "style": {
+            "fill": [
+              3,
+              155,
+              229,
+              255
+            ],
+            "border": [
+              2,
+              116,
+              172,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": {
+            "name": "",
+            "title": "Team Design",
+            "department": "",
+            "area": "",
+            "manager": "Project Manager - Teresa Bassi",
+            "description": "",
+            "responsibilities": "",
+            "contact": "",
+            "employment": "",
+            "status": "Occupied",
+            "show_department": true,
+            "show_contact": false,
+            "assistant": false
+          },
+          "icon": "team",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 8,
+          "shape": "OrgCard",
+          "x": 0.0,
+          "y": 272.0,
+          "w": 190.0,
+          "h": 76.0,
+          "text": "",
+          "style": {
+            "fill": [
+              3,
+              155,
+              229,
+              255
+            ],
+            "border": [
+              2,
+              116,
+              172,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": {
+            "name": "",
+            "title": "Team Procurement",
+            "department": "",
+            "area": "",
+            "manager": "Project Manager - Teresa Bassi",
+            "description": "",
+            "responsibilities": "",
+            "contact": "",
+            "employment": "",
+            "status": "Occupied",
+            "show_department": true,
+            "show_contact": false,
+            "assistant": false
+          },
+          "icon": "team",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 10,
+          "shape": "OrgCard",
+          "x": 220.0,
+          "y": 272.0,
+          "w": 190.0,
+          "h": 76.0,
+          "text": "",
+          "style": {
+            "fill": [
+              3,
+              155,
+              229,
+              255
+            ],
+            "border": [
+              2,
+              116,
+              172,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": {
+            "name": "",
+            "title": "Team Installation",
+            "department": "",
+            "area": "",
+            "manager": "Project Manager - Teresa Bassi",
+            "description": "",
+            "responsibilities": "",
+            "contact": "",
+            "employment": "",
+            "status": "Occupied",
+            "show_department": true,
+            "show_contact": false,
+            "assistant": false
+          },
+          "icon": "team",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 12,
+          "shape": "OrgCard",
+          "x": 440.0,
+          "y": 272.0,
+          "w": 190.0,
+          "h": 76.0,
+          "text": "",
+          "style": {
+            "fill": [
+              3,
+              155,
+              229,
+              255
+            ],
+            "border": [
+              2,
+              116,
+              172,
+              255
+            ],
+            "border_width": 0.0,
+            "border_dash": "Solid",
+            "corner_radius": 14.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": {
+            "name": "",
+            "title": "Team Testing",
+            "department": "",
+            "area": "",
+            "manager": "Project Manager - Teresa Bassi",
+            "description": "",
+            "responsibilities": "",
+            "contact": "",
+            "employment": "",
+            "status": "Occupied",
+            "show_department": true,
+            "show_contact": false,
+            "assistant": false
+          },
+          "icon": "team",
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        }
+      ],
+      "edges": [
+        {
+          "id": 4,
+          "from": 1,
+          "to": 2,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "None",
+          "label": "",
+          "kind": "Hierarchy",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 5,
+          "from": 2,
+          "to": 3,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "None",
+          "label": "",
+          "kind": "Hierarchy",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 7,
+          "from": 2,
+          "to": 6,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "None",
+          "label": "",
+          "kind": "Hierarchy",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 9,
+          "from": 2,
+          "to": 8,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "None",
+          "label": "",
+          "kind": "Hierarchy",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 11,
+          "from": 2,
+          "to": 10,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "None",
+          "label": "",
+          "kind": "Hierarchy",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 13,
+          "from": 2,
+          "to": 12,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            120,
+            130,
+            150,
+            255
+          ],
+          "width": 2.0,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "None",
+          "label": "",
+          "kind": "Hierarchy",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        }
+      ],
+      "background": [
+        248,
+        249,
+        252,
+        255
+      ],
+      "grid": 10.0,
+      "show_grid": true,
+      "snap": true,
+      "layout": {
+        "algo": "TreeBalanced",
+        "direction": "TopDown",
+        "h_gap": 30.0,
+        "v_gap": 60.0,
+        "auto": true
+      },
+      "theme": "modern",
+      "next_id": 14,
+      "description": "",
+      "reference": null
+    }
+  ],
+  "images": {},
+  "history": []
+}

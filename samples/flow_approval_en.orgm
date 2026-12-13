@@ -1,0 +1,602 @@
+{
+  "format": "organigram-project",
+  "version": 1,
+  "meta": {
+    "name": "Purchase approval",
+    "category": "Flowcharts",
+    "author": "",
+    "description": "",
+    "tags": "",
+    "created": "2026-11-20 01:02:46",
+    "modified": "2026-11-20 01:02:46"
+  },
+  "diagrams": [
+    {
+      "id": 1,
+      "name": "Purchase approval",
+      "kind": "Swimlane",
+      "nodes": [
+        {
+          "id": 3,
+          "shape": "Swimlane",
+          "x": 480.0,
+          "y": 0.0,
+          "w": 240.0,
+          "h": 560.0,
+          "text": "Purchasing",
+          "style": {
+            "fill": [
+              247,
+              250,
+              253,
+              255
+            ],
+            "border": [
+              18,
+              47,
+              85,
+              255
+            ],
+            "border_width": 1.5,
+            "border_dash": "Solid",
+            "corner_radius": 6.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              40,
+              46,
+              56,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 2,
+          "shape": "Swimlane",
+          "x": 240.0,
+          "y": 0.0,
+          "w": 240.0,
+          "h": 560.0,
+          "text": "Manager",
+          "style": {
+            "fill": [
+              247,
+              250,
+              253,
+              255
+            ],
+            "border": [
+              18,
+              47,
+              85,
+              255
+            ],
+            "border_width": 1.5,
+            "border_dash": "Solid",
+            "corner_radius": 6.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              40,
+              46,
+              56,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 1,
+          "shape": "Swimlane",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 240.0,
+          "h": 560.0,
+          "text": "Requester",
+          "style": {
+            "fill": [
+              247,
+              250,
+              253,
+              255
+            ],
+            "border": [
+              18,
+              47,
+              85,
+              255
+            ],
+            "border_width": 1.5,
+            "border_dash": "Solid",
+            "corner_radius": 6.0,
+            "shadow": false,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              40,
+              46,
+              56,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 4,
+          "shape": "Terminal",
+          "x": 35.0,
+          "y": 50.0,
+          "w": 170.0,
+          "h": 46.0,
+          "text": "Need identified",
+          "style": {
+            "fill": [
+              20,
+              52,
+              94,
+              255
+            ],
+            "border": [
+              15,
+              39,
+              71,
+              255
+            ],
+            "border_width": 1.0,
+            "border_dash": "Solid",
+            "corner_radius": 6.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 5,
+          "shape": "Document",
+          "x": 35.0,
+          "y": 130.0,
+          "w": 170.0,
+          "h": 64.0,
+          "text": "Purchase request",
+          "style": {
+            "fill": [
+              200,
+              225,
+              248,
+              255
+            ],
+            "border": [
+              150,
+              169,
+              186,
+              255
+            ],
+            "border_width": 1.0,
+            "border_dash": "Solid",
+            "corner_radius": 6.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              25,
+              30,
+              38,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 6,
+          "shape": "Diamond",
+          "x": 275.0,
+          "y": 220.0,
+          "w": 170.0,
+          "h": 90.0,
+          "text": "Approved?",
+          "style": {
+            "fill": [
+              86,
+              156,
+              214,
+              255
+            ],
+            "border": [
+              65,
+              117,
+              161,
+              255
+            ],
+            "border_width": 1.0,
+            "border_dash": "Solid",
+            "corner_radius": 6.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              25,
+              30,
+              38,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 7,
+          "shape": "Rounded",
+          "x": 35.0,
+          "y": 330.0,
+          "w": 170.0,
+          "h": 56.0,
+          "text": "Notify rejection",
+          "style": {
+            "fill": [
+              31,
+              94,
+              160,
+              255
+            ],
+            "border": [
+              23,
+              71,
+              120,
+              255
+            ],
+            "border_width": 1.0,
+            "border_dash": "Solid",
+            "corner_radius": 6.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 8,
+          "shape": "Rect",
+          "x": 515.0,
+          "y": 330.0,
+          "w": 170.0,
+          "h": 56.0,
+          "text": "Issue purchase order",
+          "style": {
+            "fill": [
+              31,
+              94,
+              160,
+              255
+            ],
+            "border": [
+              23,
+              71,
+              120,
+              255
+            ],
+            "border_width": 1.0,
+            "border_dash": "Solid",
+            "corner_radius": 6.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        },
+        {
+          "id": 9,
+          "shape": "Terminal",
+          "x": 515.0,
+          "y": 450.0,
+          "w": 170.0,
+          "h": 46.0,
+          "text": "Order sent",
+          "style": {
+            "fill": [
+              20,
+              52,
+              94,
+              255
+            ],
+            "border": [
+              15,
+              39,
+              71,
+              255
+            ],
+            "border_width": 1.0,
+            "border_dash": "Solid",
+            "corner_radius": 6.0,
+            "shadow": true,
+            "opacity": 1.0,
+            "font_family": "Sans",
+            "font_size": 13.0,
+            "bold": false,
+            "italic": false,
+            "text_color": [
+              255,
+              255,
+              255,
+              255
+            ],
+            "h_align": "Center",
+            "v_align": "Middle",
+            "icon_pos": "Left",
+            "padding": 8.0
+          },
+          "org": null,
+          "icon": null,
+          "photo": null,
+          "locked": false,
+          "group": null,
+          "points": [],
+          "uncertain": false
+        }
+      ],
+      "edges": [
+        {
+          "id": 10,
+          "from": 4,
+          "to": 5,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            70,
+            84,
+            102,
+            255
+          ],
+          "width": 1.6,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 11,
+          "from": 5,
+          "to": 6,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            70,
+            84,
+            102,
+            255
+          ],
+          "width": 1.6,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 12,
+          "from": 6,
+          "to": 7,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            70,
+            84,
+            102,
+            255
+          ],
+          "width": 1.6,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "no",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 13,
+          "from": 6,
+          "to": 8,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            70,
+            84,
+            102,
+            255
+          ],
+          "width": 1.6,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "yes",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        },
+        {
+          "id": 14,
+          "from": 8,
+          "to": 9,
+          "from_side": "Auto",
+          "to_side": "Auto",
+          "routing": "Orthogonal",
+          "color": [
+            70,
+            84,
+            102,
+            255
+          ],
+          "width": 1.6,
+          "dash": "Solid",
+          "start_arrow": "None",
+          "end_arrow": "Arrow",
+          "label": "",
+          "kind": "Flow",
+          "mid": 0.5,
+          "locked": false,
+          "uncertain": false
+        }
+      ],
+      "background": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "grid": 10.0,
+      "show_grid": true,
+      "snap": true,
+      "layout": {
+        "algo": "Layered",
+        "direction": "TopDown",
+        "h_gap": 30.0,
+        "v_gap": 60.0,
+        "auto": false
+      },
+      "theme": "corporate",
+      "next_id": 15,
+      "description": "",
+      "reference": null
+    }
+  ],
+  "images": {},
+  "history": []
+}
