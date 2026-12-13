@@ -76,7 +76,11 @@ if ($Publish) {
     $repo = (Select-String -Path (Join-Path $PSScriptRoot 'src\update.rs') -Pattern 'pub const DEFAULT_REPO: &str = "([^"]+)"').Matches[0].Groups[1].Value
     $tag = "v{0}-r{1}" -f $version, $release
 
-    $cred = "protocol=https`nhost=github.com`n`n" | git credential fill
+    # shortcut: Windows PowerShell pipes to native programs badly (git sees no protocol), so stdin comes from a file
+    $credIn = [IO.Path]::GetTempFileName()
+    [IO.File]::WriteAllText($credIn, "protocol=https`nhost=github.com`n`n")
+    $cred = cmd /c "git credential fill < `"$credIn`""
+    Remove-Item $credIn
     $token = ($cred | Where-Object { $_ -like 'password=*' } | Select-Object -First 1) -replace '^password=', ''
     if ([string]::IsNullOrWhiteSpace($token)) {
         throw 'no GitHub token: sign in once with Git Credential Manager (git push to github.com) or set one up, then try again'
