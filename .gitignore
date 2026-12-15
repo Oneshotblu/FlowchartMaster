@@ -8,8 +8,11 @@ shots/
 # Portable-mode data (settings, recovery, recent projects)
 portable_data/
 
-# Task notes
+# Task notes and temporary project files
 TASK*.md
+*.orgm.tmp
+MECHANICS.md
+mechanics.json
 
 # Debug symbols
 *.pdb

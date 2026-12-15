@@ -13,10 +13,82 @@ fn sc(ui_label: &str, keys: &str) -> String {
 
 /// A toolbar button whose icon is drawn (no font symbols needed).
 fn paint_tool_button(ui: &egui::Ui, r: egui::Rect, hovered: bool, paint: impl FnOnce(&egui::Painter, egui::Rect, Color32)) {
+    paint_tool_toggle(ui, r, hovered, false, paint);
+}
+
+/// Like `paint_tool_button`, and with the "selected" look while `on` (the active tool).
+fn paint_tool_toggle(ui: &egui::Ui, r: egui::Rect, hovered: bool, on: bool, paint: impl FnOnce(&egui::Painter, egui::Rect, Color32)) {
     let v = ui.visuals();
     let w = if hovered { &v.widgets.hovered } else { &v.widgets.inactive };
-    ui.painter().rect(r, 3.0, w.weak_bg_fill, w.bg_stroke, egui::StrokeKind::Inside);
-    paint(ui.painter(), r.shrink2(egui::vec2(6.0, 5.0)), w.fg_stroke.color);
+    if on {
+        ui.painter().rect(r, 3.0, v.selection.bg_fill, egui::Stroke::new(1.0, v.selection.bg_fill), egui::StrokeKind::Inside);
+        paint(ui.painter(), r.shrink2(egui::vec2(6.0, 5.0)), v.selection.stroke.color);
+    } else {
+        ui.painter().rect(r, 3.0, w.weak_bg_fill, w.bg_stroke, egui::StrokeKind::Inside);
+        paint(ui.painter(), r.shrink2(egui::vec2(6.0, 5.0)), w.fg_stroke.color);
+    }
+}
+
+/// One tab of a tab bar: label (dot when `dirty`), a × to close, `Sense` for click and drag.
+struct TabOut {
+    rect: egui::Rect,
+    resp: egui::Response,
+    close: bool,
+}
+
+fn tab_button(ui: &mut egui::Ui, id: egui::Id, label: &str, selected: bool, dirty: bool, close_tip: &str) -> TabOut {
+    let v = ui.visuals().clone();
+    let text_col = if selected { v.selection.stroke.color } else { v.text_color() };
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), egui::FontId::proportional(13.5), text_col);
+    job.wrap = egui::text::TextWrapping { max_width: 190.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    let galley = ui.painter().layout_job(job);
+    let lead = if dirty { 21.0 } else { 10.0 };
+    let (_, rect) = ui.allocate_space(egui::vec2(lead + galley.size().x + 6.0 + 18.0 + 4.0, 24.0));
+    let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
+    let hov = resp.hovered() || resp.dragged();
+    let bg = if selected { v.selection.bg_fill } else if hov { v.widgets.hovered.weak_bg_fill } else { v.widgets.inactive.weak_bg_fill };
+    let edge = if selected { v.selection.bg_fill } else { v.widgets.inactive.bg_stroke.color };
+    ui.painter().rect(rect, 4.0, bg, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    if dirty {
+        ui.painter().circle_filled(egui::pos2(rect.left() + 11.0, rect.center().y), 3.6, Color32::from_rgb(222, 120, 20));
+    }
+    ui.painter().galley(egui::pos2(rect.left() + lead, rect.center().y - galley.size().y * 0.5), galley, text_col);
+    // the ×
+    let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), egui::vec2(16.0, 16.0));
+    let xresp = ui.interact(xr, id.with("close"), egui::Sense::click());
+    let xhov = xresp.hovered();
+    if xhov {
+        ui.painter().rect_filled(xr, 3.0, Color32::from_rgb(210, 70, 60));
+    }
+    let col = if xhov { Color32::WHITE } else { text_col };
+    let (c, k) = (xr.center(), 3.4);
+    ui.painter().line_segment([c + egui::vec2(-k, -k), c + egui::vec2(k, k)], egui::Stroke::new(1.4, col));
+    ui.painter().line_segment([c + egui::vec2(-k, k), c + egui::vec2(k, -k)], egui::Stroke::new(1.4, col));
+    let close = xresp.on_hover_text(close_tip).clicked();
+    TabOut { rect, resp, close }
+}
+
+/// While a tab is dragged along its bar: the slot (0..=tabs) it would be dropped in, with a marker drawn there.
+fn drop_slot(ui: &egui::Ui, rects: &[egui::Rect]) -> Option<usize> {
+    let p = ui.ctx().pointer_interact_pos()?;
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    let slot = rects.iter().filter(|r| r.center().x < p.x).count();
+    let x = match rects.get(slot) {
+        Some(r) => r.left() - 3.0,
+        None => rects.last()?.right() + 3.0,
+    };
+    let (top, bottom) = (rects[0].top() - 1.0, rects[0].bottom() + 1.0);
+    ui.painter().line_segment([egui::pos2(x, top), egui::pos2(x, bottom)], egui::Stroke::new(3.0, ui.visuals().strong_text_color()));
+    Some(slot)
+}
+
+/// A drag from place `from` dropped in `slot` ends at this place (the tab is taken out first).
+fn drop_place(from: usize, slot: usize) -> usize {
+    if slot > from {
+        slot - 1
+    } else {
+        slot
+    }
 }
 
 impl App {
@@ -281,10 +353,6 @@ impl App {
                 }
                 if ui.button(sc(t("file.save_as"), "Ctrl+Shift+S")).clicked() {
                     self.save(true);
-                    ui.close_menu();
-                }
-                if ui.button(t("file.duplicate")).clicked() {
-                    self.save_copy();
                     ui.close_menu();
                 }
                 ui.separator();
@@ -696,7 +764,7 @@ impl App {
                     ui.close_menu();
                 }
                 if ui.button(t("upd.check_now")).clicked() {
-                    self.dialog = self.check_updates(true);
+                    crate::update::manual_check(self);
                     ui.close_menu();
                 }
                 if ui.button(t("help.about")).clicked() {
@@ -707,50 +775,9 @@ impl App {
         });
     }
 
-    /// The red update button: only there when a newer release is on GitHub
-    /// (or being downloaded / ready to install); hidden otherwise.
+    /// The red update button and update window (see `update::ui`).
     fn update_button(&mut self, ui: &mut egui::Ui) {
-        use crate::update::UpdateState as U;
-        let state = self.online.lock().map(|s| s.clone()).unwrap_or(U::NotChecked);
-        let it = crate::i18n::is_italian();
-        if let U::Available(r) = &state {
-            if r.release.map(|n| n.to_string()) == Some(self.settings.update_skip.clone()) {
-                return; // the person chose to skip this release
-            }
-        }
-        let label = match &state {
-            U::Available(r) => match r.release {
-                Some(n) => format!("{} (r{})", t("upd.available"), n),
-                None => format!("{} ({})", t("upd.available"), r.version),
-            },
-            U::Downloading { done, total, .. } => {
-                let pct = if *total > 0 { (*done as f64 / *total as f64 * 100.0).min(100.0) } else { 0.0 };
-                format!("{} {:.0}%", if it { "Download" } else { "Downloading" }, pct)
-            }
-            U::Downloaded { .. } => t("upd.install_restart").to_string(),
-            U::DownloadFailed { .. } => t("upd.retry").to_string(),
-            _ => return,
-        };
-        self.hud.update_button = true;
-        let red = Color32::from_rgb(214, 48, 49);
-        let red_hover = Color32::from_rgb(235, 64, 64);
-        let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.fonts(|f| f.layout_no_wrap(label.clone(), egui::FontId::proportional(13.5), Color32::WHITE).size().x) + 40.0, 24.0), egui::Sense::click());
-        let p = ui.painter();
-        p.rect_filled(r, 4.0, if resp.hovered() { red_hover } else { red });
-        // download arrow, drawn
-        let a = egui::pos2(r.left() + 15.0, r.center().y);
-        let s = egui::Stroke::new(1.8, Color32::WHITE);
-        p.line_segment([a + egui::vec2(0.0, -6.0), a + egui::vec2(0.0, 4.0)], s);
-        p.line_segment([a + egui::vec2(-4.0, 0.0), a + egui::vec2(0.0, 4.5)], s);
-        p.line_segment([a + egui::vec2(4.0, 0.0), a + egui::vec2(0.0, 4.5)], s);
-        p.line_segment([a + egui::vec2(-6.0, 7.0), a + egui::vec2(6.0, 7.0)], s);
-        p.text(egui::pos2(r.left() + 28.0, r.center().y), egui::Align2::LEFT_CENTER, &label, egui::FontId::proportional(13.5), Color32::WHITE);
-        if matches!(state, U::Downloading { .. }) {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-        }
-        if resp.on_hover_text(t("upd.button_tip")).clicked() {
-            self.dialog = Dialog::Online;
-        }
+        crate::update::ui(self, ui);
     }
 
     /// Look in the update folder now. Returns the dialog to show.
@@ -891,7 +918,11 @@ impl App {
                 crate::theme::apply_theme(&mut d, "corporate");
                 d.name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(d.name);
                 let n = d.nodes.len();
-                self.add_diagram(d);
+                // an import is a new document: its own tab, modified until saved
+                let mut pr = Project::default();
+                pr.meta.name = d.name.clone();
+                pr.diagrams = vec![d];
+                self.open_doc(pr, None, true);
                 self.set_status(format!("CSV: {} {}", n, t("misc.objects")));
             }
             Err(e) => self.message(t("misc.error"), e),
@@ -930,7 +961,7 @@ impl App {
                 self.redo();
             }
             ui.separator();
-            for (tool, label, k) in [(Tool::Select, "⬉", "misc.tool_select"), (Tool::Connect, "↗", "misc.tool_connect"), (Tool::Pan, "✋", "misc.tool_pan")] {
+            for (tool, label, k) in [(Tool::Select, "⬉", "misc.tool_select"), (Tool::Pan, "✋", "misc.tool_pan")] {
                 if ui.selectable_label(self.tool == tool, label).on_hover_text(t(k)).clicked() {
                     self.tool = tool;
                 }
@@ -969,6 +1000,28 @@ impl App {
                 let id = self.sel[0];
                 self.add_subordinate(id);
             }
+            // "Collega" (connect tool): two dots joined by an S-shaped line, right after "Subordinato"
+            let (cr, cresp) = ui.allocate_exact_size(egui::vec2(30.0, 24.0), egui::Sense::click());
+            paint_tool_toggle(ui, cr, cresp.hovered(), self.tool == Tool::Connect, |p, r, col| {
+                let a = egui::pos2(r.left() + 1.5, r.top() + 1.5);
+                let b = egui::pos2(r.right() - 1.5, r.bottom() - 1.5);
+                let k = (b.x - a.x) * 0.65;
+                let (c1, c2) = (a + egui::vec2(k, 0.0), b - egui::vec2(k, 0.0));
+                let pts: Vec<egui::Pos2> = (0..=24)
+                    .map(|i| {
+                        let t = i as f32 / 24.0;
+                        let u = 1.0 - t;
+                        let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+                        egui::pos2(w[0] * a.x + w[1] * c1.x + w[2] * c2.x + w[3] * b.x, w[0] * a.y + w[1] * c1.y + w[2] * c2.y + w[3] * b.y)
+                    })
+                    .collect();
+                p.add(egui::Shape::line(pts, egui::Stroke::new(1.6, col)));
+                p.circle_filled(a, 2.8, col);
+                p.circle_filled(b, 2.8, col);
+            });
+            if cresp.on_hover_text(format!("{}  (C)", t("misc.tool_connect"))).clicked() {
+                self.tool = Tool::Connect;
+            }
             ui.separator();
             let mut algo = self.d().layout.algo;
             crate::panels::layout_algo_combo(ui, &mut algo);
@@ -976,7 +1029,7 @@ impl App {
                 self.push_undo("");
                 self.dm().layout.algo = algo;
             }
-            if ui.button(format!("⟳ {}", t("menu.layout"))).on_hover_text(t("layout.apply")).clicked() {
+            if ui.button(t("tb.auto_layout")).on_hover_text(t("layout.apply")).clicked() {
                 self.apply_layout();
             }
             ui.separator();
@@ -1018,69 +1071,161 @@ impl App {
         });
     }
 
+    /// The document tabs (one per open file), under the toolbar.
+    fn doc_tabs(&mut self, ui: &mut egui::Ui) {
+        self.hud.doc_tabs = true;
+        let mut switch = None;
+        let mut close = None;
+        let mut moved = None;
+        let mut new_doc = false;
+        let items: Vec<(u64, String, bool, String)> =
+            (0..self.docs.len()).map(|i| (self.docs[i].uid, self.doc_name(i), self.doc_dirty(i), self.doc_path(i).map(|p| p.display().to_string()).unwrap_or_default())).collect();
+        let (active, scroll) = (self.active, std::mem::take(&mut self.tab_scroll));
+        let mut drawn = Vec::new();
+        egui::ScrollArea::horizontal().id_salt("doc_tabs_scroll").auto_shrink([false, true]).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let mut rects = Vec::new();
+                let (mut dragging, mut dropped) = (None, None);
+                for (i, (uid, name, dirty, path)) in items.iter().enumerate() {
+                    let out = tab_button(ui, ui.make_persistent_id(("doc_tab", *uid)), name, i == active, *dirty, t("misc.close_doc"));
+                    rects.push(out.rect);
+                    if out.resp.clicked() || out.resp.drag_started() {
+                        switch = Some(i);
+                    }
+                    if out.resp.dragged() {
+                        dragging = Some(i);
+                    }
+                    if out.resp.drag_stopped() {
+                        dropped = Some(i);
+                    }
+                    if out.close {
+                        close = Some(i);
+                    }
+                    if i == active && scroll {
+                        out.resp.scroll_to_me(None);
+                    }
+                    if !path.is_empty() {
+                        out.resp.on_hover_text(path);
+                    }
+                }
+                if let Some(from) = dragging.or(dropped) {
+                    if let Some(slot) = drop_slot(ui, &rects) {
+                        if dropped.is_some() {
+                            moved = Some((from, drop_place(from, slot)));
+                        }
+                    }
+                }
+                drawn = rects;
+                let (nr, nresp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                paint_tool_button(ui, nr, nresp.hovered(), |p, r, col| {
+                    let (c, k) = (r.center(), 4.0);
+                    p.line_segment([c - egui::vec2(k, 0.0), c + egui::vec2(k, 0.0)], egui::Stroke::new(1.6, col));
+                    p.line_segment([c - egui::vec2(0.0, k), c + egui::vec2(0.0, k)], egui::Stroke::new(1.6, col));
+                });
+                if nresp.on_hover_text(t("file.new")).clicked() {
+                    new_doc = true;
+                }
+            });
+        });
+        self.doc_rects = drawn;
+        if let Some(i) = switch {
+            self.switch_doc(i);
+        }
+        if let Some((from, to)) = moved {
+            self.move_doc(from, to);
+        }
+        if let Some(i) = close {
+            let uid = self.docs[i].uid;
+            self.request(PendingAction::CloseDoc(uid));
+        }
+        if new_doc {
+            self.request(PendingAction::New);
+        }
+    }
+
+    /// The pages bar at the foot of the canvas: the diagrams inside the file.
     fn tabs(&mut self, ui: &mut egui::Ui) {
         self.hud.tabs = true;
         let mut switch = None;
         let mut action: Option<(usize, u8)> = None;
-        ui.horizontal(|ui| {
-            for (i, d) in self.project.diagrams.iter().enumerate() {
-                let sel = i == self.cur;
-                let r = ui.selectable_label(sel, RichText::new(&d.name).strong());
-                if r.clicked() {
-                    switch = Some(i);
-                }
-                // close button on the tab marker
-                let (xr, xresp) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
-                let hov = xresp.hovered();
-                let vis = ui.visuals().clone();
-                if hov {
-                    ui.painter().rect_filled(xr, 3.0, Color32::from_rgb(210, 70, 60));
-                }
-                let col = if hov { Color32::WHITE } else if sel { vis.strong_text_color() } else { vis.weak_text_color() };
-                let c = xr.center();
-                let k = 3.6;
-                ui.painter().line_segment([c + egui::vec2(-k, -k), c + egui::vec2(k, k)], egui::Stroke::new(1.4, col));
-                ui.painter().line_segment([c + egui::vec2(-k, k), c + egui::vec2(k, -k)], egui::Stroke::new(1.4, col));
-                if xresp.on_hover_text(t("misc.close_tab")).clicked() {
-                    action = Some((i, 3));
-                }
-                ui.add_space(6.0);
-                if r.double_clicked() {
-                    action = Some((i, 0));
-                }
-                r.context_menu(|ui| {
-                    if ui.button(t("misc.rename")).clicked() {
+        let mut moved = None;
+        let mut add: Option<DiagramKind> = None;
+        let items: Vec<(Id, String)> = self.project.diagrams.iter().map(|d| (d.id, d.name.clone())).collect();
+        let cur = self.cur;
+        let mut drawn = Vec::new();
+        egui::ScrollArea::horizontal().id_salt("pages_scroll").auto_shrink([false, true]).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let mut rects = Vec::new();
+                let (mut dragging, mut dropped) = (None, None);
+                for (i, (id, name)) in items.iter().enumerate() {
+                    let out = tab_button(ui, ui.make_persistent_id(("page_tab", *id)), name, i == cur, false, t("misc.close_tab"));
+                    rects.push(out.rect);
+                    if out.resp.clicked() || out.resp.drag_started() {
+                        switch = Some(i);
+                    }
+                    if out.resp.dragged() {
+                        dragging = Some(i);
+                    }
+                    if out.resp.drag_stopped() {
+                        dropped = Some(i);
+                    }
+                    if out.close {
+                        action = Some((i, 3));
+                    }
+                    if out.resp.double_clicked() {
                         action = Some((i, 0));
-                        ui.close_menu();
                     }
-                    if ui.button(t("misc.duplicate_tab")).clicked() {
-                        action = Some((i, 1));
-                        ui.close_menu();
+                    out.resp.context_menu(|ui| {
+                        if ui.button(t("misc.rename")).clicked() {
+                            action = Some((i, 0));
+                            ui.close_menu();
+                        }
+                        if ui.button(t("misc.duplicate_tab")).clicked() {
+                            action = Some((i, 1));
+                            ui.close_menu();
+                        }
+                        if ui.button(t("misc.delete_tab")).clicked() {
+                            action = Some((i, 2));
+                            ui.close_menu();
+                        }
+                    });
+                }
+                if let Some(from) = dragging.or(dropped) {
+                    if let Some(slot) = drop_slot(ui, &rects) {
+                        if dropped.is_some() {
+                            moved = Some((from, drop_place(from, slot)));
+                        }
                     }
-                    if ui.button(t("misc.delete_tab")).clicked() {
-                        action = Some((i, 2));
-                        ui.close_menu();
+                }
+                drawn = rects;
+                ui.menu_button(" + ", |ui| {
+                    let it = crate::i18n::is_italian();
+                    for (label, kind) in [
+                        (if it { "Organigramma vuoto" } else { "Blank org chart" }, DiagramKind::OrgChart),
+                        (if it { "Diagramma di flusso vuoto" } else { "Blank flowchart" }, DiagramKind::Flowchart),
+                        (if it { "Schema a blocchi vuoto" } else { "Blank block diagram" }, DiagramKind::Block),
+                    ] {
+                        if ui.button(label).clicked() {
+                            add = Some(kind);
+                            ui.close_menu();
+                        }
                     }
                 });
-            }
-            ui.menu_button(" + ", |ui| {
-                let it = crate::i18n::is_italian();
-                for (label, kind) in [
-                    (if it { "Organigramma vuoto" } else { "Blank org chart" }, DiagramKind::OrgChart),
-                    (if it { "Diagramma di flusso vuoto" } else { "Blank flowchart" }, DiagramKind::Flowchart),
-                    (if it { "Schema a blocchi vuoto" } else { "Blank block diagram" }, DiagramKind::Block),
-                ] {
-                    if ui.button(label).clicked() {
-                        let n = self.project.diagrams.len() + 1;
-                        let d = Diagram::new(&format!("{} {}", if it { "Diagramma" } else { "Diagram" }, n), kind);
-                        self.add_diagram(d);
-                        ui.close_menu();
-                    }
-                }
             });
         });
+        self.page_rects = drawn;
+        if let Some(kind) = add {
+            let it = crate::i18n::is_italian();
+            let n = self.project.diagrams.len() + 1;
+            self.add_diagram(Diagram::new(&format!("{} {}", if it { "Diagramma" } else { "Diagram" }, n), kind));
+        }
         if let Some(i) = switch {
             self.switch_to(i);
+        }
+        if let Some((from, to)) = moved {
+            self.move_page(from, to);
         }
         match action {
             Some((i, 0)) => self.dialog = Dialog::Rename(i, self.project.diagrams[i].name.clone()),
@@ -1186,14 +1331,43 @@ impl App {
                 }
             }
         }
+        // files handed over by a second start of the program: new tabs, window forward
+        let mut handed: Vec<std::path::PathBuf> = Vec::new();
+        let mut asked = false;
+        if let Some(rx) = &self.open_rx {
+            while let Ok(files) = rx.try_recv() {
+                asked = true;
+                handed.extend(files);
+            }
+        }
+        for f in handed {
+            self.open_path(&f);
+        }
+        if asked {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
-        // close handling
-        if ctx.input(|i| i.viewport().close_requested()) && self.mode == Mode::Normal && !self.allow_close && self.dirty {
+        // close handling: every modified tab is asked about, one after the other
+        if ctx.input(|i| i.viewport().close_requested()) && self.mode == Mode::Normal && !self.allow_close && self.any_dirty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.dialog = Dialog::ConfirmDiscard(PendingAction::Quit);
+            self.request(PendingAction::Quit);
+        }
+        if let Some(at) = self.quit_at {
+            if self.now >= at {
+                self.quit_at = None;
+                self.allow_close = true;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
         }
         if self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // diagnostic: ORGANIGRAM_SHOT_NOTICE=1 shows the "saved" box in a screenshot
+        if self.frame == 100 && matches!(self.mode, Mode::Screenshot(_)) && std::env::var_os("ORGANIGRAM_SHOT_NOTICE").is_some() {
+            let p = std::path::PathBuf::from("Organigramma-vendite.orgm");
+            self.notify_saved(t("misc.saved"), &p);
         }
         self.shortcuts(ctx);
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
@@ -1201,6 +1375,9 @@ impl App {
         });
         egui::TopBottomPanel::top("toolbar").frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(6, 4))).show(ctx, |ui| {
             self.toolbar(ui);
+        });
+        egui::TopBottomPanel::top("doctabs").frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(6, 3))).show(ctx, |ui| {
+            self.doc_tabs(ui);
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             self.status_bar(ui);
@@ -1212,7 +1389,11 @@ impl App {
                 crate::wizard::WizardResult::Continue => self.wizard = Some(w),
                 crate::wizard::WizardResult::Cancel => {}
                 crate::wizard::WizardResult::Done(d) => {
-                    self.add_diagram(*d);
+                    // a reconstruction is a new document: its own tab, modified until saved
+                    let mut pr = Project::default();
+                    pr.meta.name = d.name.clone();
+                    pr.diagrams = vec![*d];
+                    self.open_doc(pr, None, true);
                     self.fit_view();
                     self.set_status(t("misc.done"));
                 }
@@ -1228,19 +1409,60 @@ impl App {
                     self.properties_ui(ui);
                 });
             }
+            // pages of the file: a bar at the foot of the canvas
+            egui::TopBottomPanel::bottom("pages").frame(egui::Frame::NONE.fill(crate::fonts::ui_colors(ctx).workspace).inner_margin(egui::Margin::symmetric(6, 3))).show(ctx, |ui| {
+                self.tabs(ui);
+            });
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::fonts::ui_colors(ctx).workspace)).show(ctx, |ui| {
-                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    self.tabs(ui);
-                });
                 self.canvas_ui(ui);
             });
         }
         self.dialogs(ctx);
         self.tick_autosave();
+        self.show_notice(ctx);
         if self.mode == Mode::Normal {
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
+    }
+
+    /// The green box over the canvas after a save: tick, "Saved" / "Auto-saved", file name and time.
+    fn show_notice(&mut self, ctx: &egui::Context) {
+        let Some(n) = self.notice.clone() else { return };
+        let age = self.now - n.time;
+        if age >= NOTICE_SECS {
+            self.notice = None;
+            return;
+        }
+        let a = ((NOTICE_SECS - age) / 0.6).clamp(0.0, 1.0) as f32; // fades out at the end
+        let green = Color32::from_rgb(34, 139, 74);
+        egui::Area::new(egui::Id::new("save_notice"))
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(egui::pos2(self.canvas_rect.center().x, self.canvas_rect.top() + 14.0))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(green.gamma_multiply(a))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(14, 9))
+                    .shadow(egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha((90.0 * a) as u8) })
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+                            let c = r.center();
+                            ui.painter().circle_filled(c, 11.0, Color32::WHITE.gamma_multiply(a));
+                            let tick = [c + egui::vec2(-5.5, 0.5), c + egui::vec2(-1.5, 4.5), c + egui::vec2(5.5, -4.0)];
+                            ui.painter().add(egui::Shape::line(tick.to_vec(), egui::Stroke::new(2.4, green.gamma_multiply(a))));
+                            ui.add_space(4.0);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.label(RichText::new(&n.title).strong().size(14.5).color(Color32::WHITE.gamma_multiply(a)));
+                                ui.label(RichText::new(&n.detail).size(12.5).color(Color32::WHITE.gamma_multiply(a * 0.92)));
+                            });
+                        });
+                    });
+            });
+        ctx.request_repaint_after(std::time::Duration::from_millis(60));
     }
 }
 

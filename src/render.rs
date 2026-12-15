@@ -86,8 +86,32 @@ pub struct Textures<'a> {
     pub map: &'a HashMap<String, (TextureId, f32, f32)>,
 }
 
+/// Is the polygon convex (every turn the same way)?
+fn is_convex(pts: &[Pos2]) -> bool {
+    let n = pts.len();
+    let mut sign = 0.0f32;
+    for i in 0..n {
+        let (a, b, c) = (pts[i], pts[(i + 1) % n], pts[(i + 2) % n]);
+        let cross = (b - a).x * (c - b).y - (b - a).y * (c - b).x;
+        if cross.abs() < 1e-4 {
+            continue;
+        }
+        if sign == 0.0 {
+            sign = cross.signum();
+        } else if cross.signum() != sign {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn fill_poly(painter: &Painter, pts: &[Pos2], color: Color32) {
     if pts.len() < 3 || color.a() == 0 {
+        return;
+    }
+    if is_convex(pts) {
+        // egui fills convex shapes with smooth (anti-aliased) edges, like its own rectangles
+        painter.add(Shape::convex_polygon(pts.to_vec(), color, Stroke::NONE));
         return;
     }
     let tris = triangulate(pts);
@@ -107,7 +131,15 @@ pub fn stroke_poly(painter: &Painter, pts: &[Pos2], closed: bool, stroke: Stroke
     }
     let mut v = pts.to_vec();
     if closed {
-        v.push(pts[0]);
+        if dash == Dash::Solid && pts.len() >= 3 {
+            // one closed line: the corner where it starts is joined like the others
+            // (an open line leaves a notch there)
+            painter.add(Shape::closed_line(v, stroke));
+            return;
+        }
+        // dashed: start half way along the first edge so the pattern does not begin on a corner
+        let mid = pts[0] + (pts[1] - pts[0]) * 0.5;
+        v = std::iter::once(mid).chain(pts[1..].iter().copied()).chain([pts[0], mid]).collect();
     }
     for piece in dash_polyline(&v, dash, stroke.width) {
         if piece.len() == 2 {
@@ -194,21 +226,16 @@ pub fn draw_node(painter: &Painter, view: &View, n: &Node, m: &dyn Measure, labe
     if outline.len() >= 3 {
         fill_poly(painter, &outline, c32a(st.fill, op));
     }
-    if let Some(b) = g.band {
-        if !opts.simplified {
-            let br = view.rect(b);
+    if !opts.simplified {
+        // the header band is the block's own outline cut off, so it never leaves the rounded corners
+        if let Some(bp) = band_poly(&g) {
             let col = if n.shape == ShapeKind::OrgCard {
                 c32a(crate::util::darker(st.border, 0.0), op)
             } else {
                 c32a(crate::util::darker(st.fill, 0.12), op)
             };
-            let rad = (st.corner_radius * z).min(br.height()).max(0.0);
-            let cr = if n.shape == ShapeKind::Swimlane {
-                egui::CornerRadius::ZERO
-            } else {
-                egui::CornerRadius { nw: rad as u8, ne: rad as u8, sw: 0, se: 0 }
-            };
-            painter.rect_filled(br, cr, col);
+            let pts: Vec<Pos2> = bp.iter().map(|p| view.s(*p)).collect();
+            fill_poly(painter, &pts, col);
         }
     }
     if st.border_width > 0.0 && outline.len() >= 2 {
@@ -220,8 +247,7 @@ pub fn draw_node(painter: &Painter, view: &View, n: &Node, m: &dyn Measure, labe
         }
     }
     if opts.show_uncertain && n.uncertain {
-        let r = view.rect(node_rect(n)).expand(4.0);
-        painter.rect_stroke(r, 3.0, Stroke::new(2.0, Color32::from_rgb(230, 60, 40)), egui::StrokeKind::Outside);
+        draw_halo(painter, view, n, 4.0, Stroke::new(2.0, Color32::from_rgb(230, 60, 40)), false);
     }
     if opts.simplified || z < 0.12 {
         return;
@@ -250,10 +276,17 @@ pub fn draw_node(painter: &Painter, view: &View, n: &Node, m: &dyn Measure, labe
     }
     for l in &content.lines {
         let size = ((l.size * z) * 2.0).round() / 2.0;
+        let anchor = view.s(pos2(l.anchor_x, l.pos.y));
+        // x of the line from its alignment anchor and the width it really has at this size
+        let place = |w: f32| match l.align {
+            HAlign::Left => anchor.x,
+            HAlign::Center => anchor.x - w * 0.5,
+            HAlign::Right => anchor.x - w,
+        };
         if size < 3.0 {
-            let p = view.s(l.pos);
+            let w = l.width * z;
             painter.rect_filled(
-                Rect::from_min_size(p + vec2(0.0, size * 0.3), vec2(l.width * z, (size * 0.5).max(0.5))),
+                Rect::from_min_size(pos2(place(w), anchor.y + size * 0.3), vec2(w, (size * 0.5).max(0.5))),
                 0.0,
                 c32a(l.color, op * 0.4),
             );
@@ -267,8 +300,16 @@ pub fn draw_node(painter: &Painter, view: &View, n: &Node, m: &dyn Measure, labe
             egui::TextFormat { font_id: FontId::new(size, fam), color: c32a(l.color, op), italics: l.italic, ..Default::default() },
         );
         let galley = painter.ctx().fonts(|f| f.layout_job(job));
-        painter.galley(view.s(l.pos), galley, c32a(l.color, op));
+        let x = place(galley.size().x);
+        painter.galley(pos2(x, anchor.y), galley, c32a(l.color, op));
     }
+}
+
+/// Selection / hover / mark outline `expand` screen pixels outside the block,
+/// following its own contour (rounded corners, angles) instead of a rectangle.
+pub fn draw_halo(painter: &Painter, view: &View, n: &Node, expand: f32, stroke: Stroke, dashed: bool) {
+    let pts: Vec<Pos2> = halo_outline(n, expand / view.zoom.max(0.01)).iter().map(|p| view.s(*p)).collect();
+    stroke_poly(painter, &pts, true, stroke, if dashed { Dash::Dashed } else { Dash::Solid });
 }
 
 /// Stroke a line in any style; `Double` draws two thin parallel lines.

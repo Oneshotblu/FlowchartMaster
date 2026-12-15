@@ -24,8 +24,32 @@ fn apply_style_diff(b: &Style, a: &Style, t: &mut Style) {
     f!(fill, border, border_width, border_dash, corner_radius, shadow, opacity, font_family, font_size, bold, italic, text_color, h_align, v_align, icon_pos, padding);
 }
 
+/// Where the colours typed by hand live while the properties panel is drawn
+/// (`properties_ui` loads them from the settings and saves them back).
+const CUSTOM_COLORS: &str = "fm-custom-colors";
+const MAX_CUSTOM_COLORS: usize = 12;
+
+fn swatch_row(ui: &mut egui::Ui, colors: impl Iterator<Item = Rgba>, c: &mut Rgba) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        for sw in colors {
+            let (r, resp) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::click());
+            ui.painter().rect(r, 2.0, c32(sw), Stroke::new(if resp.hovered() { 1.5 } else { 0.6 }, Color32::from_gray(120)), egui::StrokeKind::Middle);
+            if resp.on_hover_text(crate::util::hex_full(sw)).clicked() {
+                // a swatch with its own transparency brings it along; the others keep the current one
+                *c = if sw[3] < 255 { sw } else { [sw[0], sw[1], sw[2], c[3]] };
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
 pub fn color_row(ui: &mut egui::Ui, label: &str, c: &mut Rgba, palette: &[Rgba]) -> bool {
     let mut changed = false;
+    let store = egui::Id::new(CUSTOM_COLORS);
+    let mut custom: Vec<Rgba> = ui.data(|d| d.get_temp(store)).unwrap_or_default();
     ui.horizontal(|ui| {
         ui.label(label);
         let mut col = Color32::from_rgb(c[0], c[1], c[2]);
@@ -33,20 +57,62 @@ pub fn color_row(ui: &mut egui::Ui, label: &str, c: &mut Rgba, palette: &[Rgba])
             *c = [col.r(), col.g(), col.b(), c[3]];
             changed = true;
         }
-        ui.label(RichText::new(crate::util::hex(*c)).monospace().small());
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-        for sw in crate::theme::SWATCHES.iter().chain(palette.iter()) {
-            let (r, resp) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::click());
-            ui.painter().rect(r, 2.0, c32(*sw), Stroke::new(if resp.hovered() { 1.5 } else { 0.6 }, Color32::from_gray(120)), egui::StrokeKind::Middle);
-            if resp.on_hover_text(crate::util::hex(*sw)).clicked() {
-                *c = [sw[0], sw[1], sw[2], c[3]];
-                changed = true;
+        // the hex code can be typed: a valid one is applied at once, an invalid one only gets a red border
+        let buf_id = egui::Id::new(("fm-hex-buffer", label));
+        let typed: Option<String> = ui.data(|d| d.get_temp(buf_id));
+        let mut text = typed.clone().unwrap_or_else(|| crate::util::hex_full(*c));
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .id(egui::Id::new(("fm-hex-edit", label)))
+                .font(egui::TextStyle::Monospace)
+                .desired_width(84.0),
+        );
+        let parsed = crate::util::parse_hex(&text);
+        // only a code with alpha digits (#RRGGBBAA) changes the transparency
+        let with_alpha = text.trim().trim_start_matches('#').len() == 8;
+        if resp.changed() {
+            ui.data_mut(|d| d.insert_temp(buf_id, text.clone()));
+            if let Some(p) = parsed {
+                let new = [p[0], p[1], p[2], if with_alpha { p[3] } else { c[3] }];
+                if new != *c {
+                    *c = new;
+                    changed = true;
+                }
             }
         }
+        let edited = typed.is_some() || resp.changed();
+        if resp.lost_focus() {
+            // Enter or a click elsewhere: a code the person typed joins the custom colours
+            if let (Some(p), true) = (parsed, edited) {
+                let keep = if with_alpha { p } else { [p[0], p[1], p[2], 255] };
+                custom.retain(|x| *x != keep);
+                custom.insert(0, keep);
+                custom.truncate(MAX_CUSTOM_COLORS);
+            }
+            ui.data_mut(|d| d.remove_temp::<String>(buf_id));
+        }
+        let bad = parsed.is_none() && edited && !resp.lost_focus();
+        if bad {
+            ui.painter().rect_stroke(resp.rect.expand(1.0), 2.0, Stroke::new(1.5, Color32::from_rgb(220, 50, 40)), egui::StrokeKind::Outside);
+        }
+        resp.on_hover_text(if bad { t("color.hex_bad") } else { t("color.hex_tip") });
     });
+    changed |= swatch_row(ui, crate::theme::SWATCHES.iter().chain(palette.iter()).copied(), c);
+    if !custom.is_empty() {
+        ui.label(RichText::new(t("color.custom")).small().weak());
+        changed |= swatch_row(ui, custom.iter().copied(), c);
+    }
+    ui.data_mut(|d| d.insert_temp(store, custom));
     changed
+}
+
+/// One org field: label, text box (Enter starts a second line) and the
+/// "show in the box" tick beside it.
+fn org_field(ui: &mut egui::Ui, label: &str, text: &mut String, show: &mut bool, rows: usize, width: f32) {
+    ui.label(label);
+    ui.add(egui::TextEdit::multiline(text).desired_rows(rows).desired_width(width)).on_hover_text(t("org.lines_tip"));
+    ui.checkbox(show, "").on_hover_text(t("org.show_in_box_tip"));
+    ui.end_row();
 }
 
 /// Font choice: the three fonts used most in this file on top, then every
@@ -372,22 +438,6 @@ impl App {
                     self.dialog = Dialog::NameShape(String::new());
                 }
             });
-            egui::CollapsingHeader::new(RichText::new(t("panel.templates")).strong()).default_open(true).show(ui, |ui| {
-                for tpl in crate::samples::TEMPLATES.iter() {
-                    let name = crate::samples::template_name(tpl);
-                    if !self.lib_search.is_empty() && !name.to_lowercase().contains(&self.lib_search.to_lowercase()) {
-                        continue;
-                    }
-                    if ui
-                        .add_sized([ui.available_width(), 22.0], egui::Button::new(format!("📄 {}", name)))
-                        .on_hover_text(if crate::i18n::is_italian() { "Aggiunge una nuova scheda con questo modello" } else { "Adds a new tab with this template" })
-                        .clicked()
-                    {
-                        let d = crate::samples::build(tpl.key);
-                        self.add_diagram(d);
-                    }
-                }
-            });
         });
     }
 
@@ -400,6 +450,9 @@ impl App {
         ui.add_space(4.0);
         ui.heading(t("panel.properties"));
         ui.separator();
+        // colours typed by hand: the colour rows work on this copy, it is saved when it changes
+        let custom_id = egui::Id::new(CUSTOM_COLORS);
+        ui.data_mut(|d| d.insert_temp(custom_id, self.settings.custom_colors.clone()));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if !self.sel.is_empty() {
                 self.node_props(ui);
@@ -409,6 +462,11 @@ impl App {
                 self.diagram_props(ui);
             }
         });
+        let custom: Vec<Rgba> = ui.data(|d| d.get_temp(custom_id)).unwrap_or_default();
+        if custom != self.settings.custom_colors {
+            self.settings.custom_colors = custom;
+            self.settings.save();
+        }
     }
 
     fn node_props(&mut self, ui: &mut egui::Ui) {
@@ -456,22 +514,18 @@ impl App {
                 let desc = self.d().descendants(id);
                 let cands: Vec<(Id, String)> = self.d().nodes.iter().filter(|m| m.org.is_some() && m.id != id && !desc.contains(&m.id)).map(|m| (m.id, m.label())).collect();
                 let o = n.org.as_mut().unwrap();
-                egui::Grid::new("orggrid").num_columns(2).spacing([6.0, 4.0]).show(ui, |ui| {
-                    ui.label(t("org.title"));
-                    ui.text_edit_singleline(&mut o.title);
-                    ui.end_row();
-                    ui.label(t("org.name"));
-                    ui.text_edit_singleline(&mut o.name);
-                    ui.end_row();
-                    ui.label(t("org.department"));
-                    ui.text_edit_singleline(&mut o.department);
-                    ui.end_row();
-                    ui.label(t("org.area"));
-                    ui.text_edit_singleline(&mut o.area);
-                    ui.end_row();
+                // every field has a tick beside it: ticked fields are written in the block, in this order
+                let mut sh = o.shown();
+                let fw = (ui.available_width() - 170.0).clamp(90.0, 210.0);
+                ui.label(RichText::new(t("org.show_in_box_tip")).small().weak());
+                egui::Grid::new("orggrid").num_columns(3).spacing([6.0, 4.0]).show(ui, |ui| {
+                    org_field(ui, t("org.title"), &mut o.title, &mut sh.title, 1, fw);
+                    org_field(ui, t("org.name"), &mut o.name, &mut sh.name, 1, fw);
+                    org_field(ui, t("org.department"), &mut o.department, &mut sh.department, 1, fw);
+                    org_field(ui, t("org.area"), &mut o.area, &mut sh.area, 1, fw);
                     ui.label(t("org.manager"));
                     let cur_name = parent.and_then(|p| cands.iter().find(|c| c.0 == p).map(|c| c.1.clone())).unwrap_or_else(|| t("org.no_manager").to_string());
-                    egui::ComboBox::from_id_salt("mgr").selected_text(cur_name).width(170.0).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("mgr").selected_text(cur_name).width(fw).show_ui(ui, |ui| {
                         if ui.selectable_label(parent.is_none(), t("org.no_manager")).clicked() && parent.is_some() {
                             new_parent = Some(None);
                         }
@@ -481,13 +535,14 @@ impl App {
                             }
                         }
                     });
+                    ui.checkbox(&mut sh.manager, "").on_hover_text(t("org.show_in_box_tip"));
                     ui.end_row();
-                    ui.label(t("org.contact"));
-                    ui.text_edit_singleline(&mut o.contact);
-                    ui.end_row();
+                    org_field(ui, t("org.description"), &mut o.description, &mut sh.description, 2, fw);
+                    org_field(ui, t("org.responsibilities"), &mut o.responsibilities, &mut sh.responsibilities, 2, fw);
+                    org_field(ui, t("org.contact"), &mut o.contact, &mut sh.contact, 1, fw);
                     ui.label(t("org.employment"));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut o.employment).desired_width(110.0));
+                        ui.add(egui::TextEdit::multiline(&mut o.employment).desired_rows(1).desired_width(fw - 30.0)).on_hover_text(t("org.lines_tip"));
                         egui::ComboBox::from_id_salt("emp").width(20.0).selected_text("").show_ui(ui, |ui| {
                             let opts: &[&str] = if crate::i18n::is_italian() {
                                 &["Tempo indeterminato", "Tempo determinato", "Part-time", "Consulente", "Stagista", "Somministrato"]
@@ -501,6 +556,7 @@ impl App {
                             }
                         });
                     });
+                    ui.checkbox(&mut sh.employment, "").on_hover_text(t("org.show_in_box_tip"));
                     ui.end_row();
                     ui.label(t("org.status"));
                     ui.horizontal(|ui| {
@@ -508,16 +564,15 @@ impl App {
                         ui.selectable_value(&mut o.status, PositionStatus::Vacant, t("org.vacant"));
                         ui.selectable_value(&mut o.status, PositionStatus::Temporary, t("org.temporary"));
                     });
+                    ui.checkbox(&mut sh.status, "").on_hover_text(t("org.show_in_box_tip"));
                     ui.end_row();
                 });
-                ui.label(t("org.description"));
-                ui.add(egui::TextEdit::multiline(&mut o.description).desired_rows(2).desired_width(f32::INFINITY));
-                ui.label(t("org.responsibilities"));
-                ui.add(egui::TextEdit::multiline(&mut o.responsibilities).desired_rows(2).desired_width(f32::INFINITY));
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut o.show_department, t("org.show_department"));
-                    ui.checkbox(&mut o.show_contact, t("org.show_contact"));
-                });
+                if sh != o.shown() {
+                    o.show = Some(sh);
+                    // old readers (and the import wizard) look at these two
+                    o.show_department = sh.department;
+                    o.show_contact = sh.contact;
+                }
                 ui.checkbox(&mut o.assistant, if crate::i18n::is_italian() { "Posizione di staff / assistente" } else { "Staff / assistant position" });
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(format!("➕ {}", t("insert.subordinate"))).clicked() {
@@ -677,6 +732,19 @@ impl App {
         if n != first {
             self.push_undo(&format!("props{}", first.id));
             let ids = self.sel.clone();
+            // what is written in the block (or how) changed: a block whose text no longer fits grows in height
+            let (a, b) = (&first.style, &n.style);
+            let text_changed = n.text != first.text
+                || n.org != first.org
+                || n.shape != first.shape
+                || n.icon != first.icon
+                || n.photo != first.photo
+                || (a.font_family.as_str(), a.font_size, a.bold, a.italic, a.padding, a.icon_pos, a.h_align)
+                    != (b.font_family.as_str(), b.font_size, b.bold, b.italic, b.padding, b.icon_pos, b.h_align);
+            let ctx = ui.ctx().clone();
+            let measure = EguiMeasure { ctx: &ctx };
+            let lab = labels();
+            let mut grown = false;
             let d = self.dm();
             for m in d.nodes.iter_mut().filter(|m| ids.contains(&m.id)) {
                 if m.id == first.id {
@@ -696,9 +764,16 @@ impl App {
                         m.locked = n.locked;
                     }
                 }
+                if text_changed {
+                    let h = crate::content::fit_height(m, &measure, &lab);
+                    if h > m.h + 0.5 {
+                        m.h = h;
+                        grown = true;
+                    }
+                }
             }
             d.sync_managers();
-            if first.org.as_ref().map(|o| o.assistant) != n.org.as_ref().map(|o| o.assistant) {
+            if grown || first.org.as_ref().map(|o| o.assistant) != n.org.as_ref().map(|o| o.assistant) {
                 self.after_org_change(first.id);
             }
         }
@@ -793,29 +868,8 @@ impl App {
         color_row(ui, if crate::i18n::is_italian() { "Colore" } else { "Colour" }, &mut e.color, &palette);
         ui.checkbox(&mut e.locked, t("prop.locked"));
         let reverse = ui.button(t("prop.reverse")).clicked();
-        if e != first {
-            if e.kind != first.kind {
-                if e.kind == EdgeKind::Functional {
-                    e.dash = Dash::Dashed;
-                } else if first.kind == EdgeKind::Functional {
-                    e.dash = Dash::Solid;
-                }
-            }
-            self.push_undo(&format!("edge{}", first.id));
-            let ids = self.sel_edges.clone();
-            let d = self.dm();
-            for m in d.edges.iter_mut().filter(|m| ids.contains(&m.id)) {
-                if m.id == first.id {
-                    *m = e.clone();
-                } else {
-                    macro_rules! f {
-                        ($($x:ident),*) => { $( if first.$x != e.$x { m.$x = e.$x.clone(); } )* };
-                    }
-                    f!(routing, color, width, dash, start_arrow, end_arrow, kind, locked);
-                }
-            }
-            d.sync_managers();
-        }
+        // every edit goes through one place, applied to all selected connectors, as one undo step
+        self.apply_edge_edit(&first, e);
         if reverse {
             self.reverse_edges();
         }
@@ -1001,4 +1055,73 @@ pub fn layout_dir_combo(ui: &mut egui::Ui, dir: &mut Direction) {
             ui.selectable_value(dir, k, name(k));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Key, Modifiers};
+
+    /// One frame of a colour row with the given input; returns whether it changed the colour.
+    fn frame(ctx: &egui::Context, events: Vec<Event>, c: &mut Rgba) -> bool {
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0)));
+        raw.events = events;
+        let mut changed = false;
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| changed = color_row(ui, "Fill", c, &[]));
+        });
+        changed
+    }
+
+    fn type_text(ctx: &egui::Context, text: &str, c: &mut Rgba) -> bool {
+        let all = Modifiers { ctrl: true, command: true, ..Default::default() };
+        let key = |pressed| Event::Key { key: Key::A, physical_key: None, pressed, repeat: false, modifiers: all };
+        frame(ctx, vec![key(true), key(false), Event::Text(text.to_string())], c)
+    }
+
+    fn custom(ctx: &egui::Context) -> Vec<Rgba> {
+        ctx.data(|d| d.get_temp(egui::Id::new(CUSTOM_COLORS))).unwrap_or_default()
+    }
+
+    #[test]
+    fn typed_hex_codes_apply_when_valid_and_are_kept_when_committed() {
+        let ctx = egui::Context::default();
+        let mut c: Rgba = [10, 20, 30, 200];
+        frame(&ctx, vec![], &mut c);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new(("fm-hex-edit", "Fill"))));
+        frame(&ctx, vec![], &mut c);
+        // a valid code is applied at once (the transparency stays), nothing is remembered yet
+        assert!(type_text(&ctx, "#ff8000", &mut c));
+        assert_eq!(c, [255, 128, 0, 200]);
+        assert!(custom(&ctx).is_empty());
+        // an invalid one changes nothing
+        assert!(!type_text(&ctx, "#ff80", &mut c));
+        assert_eq!(c, [255, 128, 0, 200]);
+        // #RGB works too, and #RRGGBBAA sets the transparency
+        assert!(type_text(&ctx, "#0f0", &mut c));
+        assert_eq!(c, [0, 255, 0, 200]);
+        assert!(type_text(&ctx, "#11223380", &mut c));
+        assert_eq!(c, [0x11, 0x22, 0x33, 0x80]);
+        // Enter leaves the field: the code joins the custom colours, newest first
+        frame(&ctx, vec![Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }], &mut c);
+        assert_eq!(custom(&ctx), vec![[0x11, 0x22, 0x33, 0x80]]);
+    }
+
+    #[test]
+    fn custom_colours_keep_the_twelve_newest() {
+        let ctx = egui::Context::default();
+        let mut c: Rgba = [0, 0, 0, 255];
+        frame(&ctx, vec![], &mut c);
+        for i in 0..14u8 {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new(("fm-hex-edit", "Fill"))));
+            frame(&ctx, vec![], &mut c);
+            type_text(&ctx, &format!("#{:02x}0000", i + 1), &mut c);
+            frame(&ctx, vec![Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }], &mut c);
+        }
+        let list = custom(&ctx);
+        assert_eq!(list.len(), 12);
+        assert_eq!(list[0], [14, 0, 0, 255]);
+        assert_eq!(list[11], [3, 0, 0, 255]);
+    }
 }

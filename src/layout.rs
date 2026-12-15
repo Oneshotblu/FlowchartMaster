@@ -59,6 +59,29 @@ fn layout_nodes(d: &Diagram) -> Vec<Id> {
     d.nodes.iter().filter(|n| !n.shape.is_container()).map(|n| n.id).collect()
 }
 
+/// Block boxes (x, y, w, h) before a layout runs, to tell afterwards which connectors really changed.
+fn boxes(d: &Diagram) -> HashMap<Id, [f32; 4]> {
+    d.nodes.iter().map(|n| (n.id, [n.x, n.y, n.w, n.h])).collect()
+}
+
+/// How much of a connector's hand-made shape survives a layout: 2 = both blocks kept their size
+/// and their position relative to each other (leave the connector alone), 1 = same distance along
+/// the layout's depth axis (keep the middle-segment position), 0 = start over.
+fn kept(before: &HashMap<Id, [f32; 4]>, d: &Diagram, e: &Edge) -> u8 {
+    let (Some(a0), Some(b0)) = (before.get(&e.from), before.get(&e.to)) else { return 0 };
+    let (Some(a1), Some(b1)) = (d.node(e.from), d.node(e.to)) else { return 0 };
+    let rel = |a: &[f32; 4], b: &[f32; 4]| [b[0] - a[0], b[1] - a[1], a[2], a[3], b[2], b[3]];
+    let (r0, r1) = (rel(a0, b0), rel(&[a1.x, a1.y, a1.w, a1.h], &[b1.x, b1.y, b1.w, b1.h]));
+    let same = |i: usize| (r0[i] - r1[i]).abs() < 0.5;
+    if (0..6).all(|i| same(i)) {
+        2
+    } else if matches!(d.layout.direction, Direction::TopDown | Direction::BottomUp) {
+        (same(1) && same(3) && same(5)) as u8
+    } else {
+        (same(0) && same(2) && same(4)) as u8
+    }
+}
+
 /// Children map used for tree layouts: hierarchy edges if any exist, otherwise a
 /// BFS spanning tree over all connectors.
 fn tree_children(d: &Diagram, ids: &[Id]) -> (HashMap<Id, Vec<Id>>, Vec<Id>) {
@@ -269,6 +292,7 @@ impl<'a> TreeCtx<'a> {
 
 /// Hierarchical tree layout of the whole diagram (or only the trees containing `only`).
 pub fn tree_layout(d: &mut Diagram, compact: bool, only: Option<&[Id]>) {
+    let before = boxes(d);
     // assistants (staff positions) are placed beside their manager afterwards
     let assistants: Vec<(Id, Id)> = d
         .nodes
@@ -489,6 +513,7 @@ pub fn tree_layout(d: &mut Diagram, compact: bool, only: Option<&[Id]>) {
             }
         }
     }
+    let keep: HashMap<Id, u8> = d.edges.iter().map(|e| (e.id, kept(&before, d, e))).collect();
     for e in d.edges.iter_mut() {
         if !moved.contains(&e.from) || !moved.contains(&e.to) {
             continue;
@@ -508,9 +533,15 @@ pub fn tree_layout(d: &mut Diagram, compact: bool, only: Option<&[Id]>) {
             e.to_side = axis.breadth_neg_side();
             e.routing = Routing::Orthogonal;
         } else {
-            e.from_side = Side::Auto;
-            e.to_side = Side::Auto;
-            e.mid = 0.5;
+            // a connector whose two blocks stayed put keeps the shape the person gave it
+            let k = keep.get(&e.id).copied().unwrap_or(0);
+            if k < 2 {
+                e.from_side = Side::Auto;
+                e.to_side = Side::Auto;
+            }
+            if k == 0 {
+                e.mid = 0.5;
+            }
         }
     }
 }
@@ -524,6 +555,7 @@ pub fn layered_layout(d: &mut Diagram) {
     let axis = Axis { dir: d.layout.direction };
     let set: HashSet<Id> = ids.iter().copied().collect();
     let anchor = d.bounds().map(|b| (b[0], b[1]));
+    let before = boxes(d);
     let mut edges: Vec<(Id, Id)> = d
         .edges
         .iter()
@@ -753,10 +785,16 @@ pub fn layered_layout(d: &mut Diagram) {
             }
         }
     }
+    let keep: HashMap<Id, u8> = d.edges.iter().map(|e| (e.id, kept(&before, d, e))).collect();
     for e in d.edges.iter_mut() {
-        e.from_side = Side::Auto;
-        e.to_side = Side::Auto;
-        e.mid = 0.5;
+        let k = keep.get(&e.id).copied().unwrap_or(0);
+        if k < 2 {
+            e.from_side = Side::Auto;
+            e.to_side = Side::Auto;
+        }
+        if k == 0 {
+            e.mid = 0.5;
+        }
     }
 }
 
@@ -766,6 +804,7 @@ pub fn grid_layout(d: &mut Diagram) {
         return;
     }
     let anchor = d.bounds().map(|b| (b[0], b[1])).unwrap_or((0.0, 0.0));
+    let before = boxes(d);
     ids.sort_by(|a, b| {
         let na = d.node(*a).unwrap();
         let nb = d.node(*b).unwrap();
@@ -784,7 +823,8 @@ pub fn grid_layout(d: &mut Diagram) {
         n.x = anchor.0 + c as f32 * cw + (cw - hg - n.w) * 0.5;
         n.y = anchor.1 + r as f32 * ch;
     }
-    for e in d.edges.iter_mut() {
+    let keep: HashMap<Id, u8> = d.edges.iter().map(|e| (e.id, kept(&before, d, e))).collect();
+    for e in d.edges.iter_mut().filter(|e| keep.get(&e.id).copied().unwrap_or(0) < 2) {
         e.from_side = Side::Auto;
         e.to_side = Side::Auto;
     }
@@ -796,6 +836,7 @@ pub fn circular_layout(d: &mut Diagram) {
         return;
     }
     let anchor = d.bounds().map(|b| (b[0], b[1])).unwrap_or((0.0, 0.0));
+    let before = boxes(d);
     let per: f32 = ids.iter().map(|i| d.node(*i).unwrap().w.max(d.node(*i).unwrap().h) + d.layout.h_gap).sum();
     let r = (per / std::f32::consts::TAU).max(120.0);
     let n = ids.len();
@@ -808,7 +849,8 @@ pub fn circular_layout(d: &mut Diagram) {
         nd.x = anchor.0 + r + r * a.cos() - nd.w * 0.5 + 100.0;
         nd.y = anchor.1 + r + r * a.sin() - nd.h * 0.5 + 50.0;
     }
-    for e in d.edges.iter_mut() {
+    let keep: HashMap<Id, u8> = d.edges.iter().map(|e| (e.id, kept(&before, d, e))).collect();
+    for e in d.edges.iter_mut().filter(|e| keep.get(&e.id).copied().unwrap_or(0) < 2) {
         e.routing = if e.routing == Routing::Orthogonal { Routing::Straight } else { e.routing };
         e.from_side = Side::Auto;
         e.to_side = Side::Auto;

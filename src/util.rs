@@ -62,20 +62,30 @@ pub fn hex(c: [u8; 4]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-pub fn parse_hex(s: &str) -> Option<[u8; 4]> {
-    let s = s.trim().trim_start_matches('#');
-    if s.len() == 6 {
-        let r = u8::from_str_radix(&s[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&s[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&s[4..6], 16).ok()?;
-        Some([r, g, b, 255])
-    } else if s.len() == 3 {
-        let r = u8::from_str_radix(&s[0..1], 16).ok()? * 17;
-        let g = u8::from_str_radix(&s[1..2], 16).ok()? * 17;
-        let b = u8::from_str_radix(&s[2..3], 16).ok()? * 17;
-        Some([r, g, b, 255])
+/// Like `hex`, with the alpha digits when the colour is not fully opaque.
+pub fn hex_full(c: [u8; 4]) -> String {
+    if c[3] == 255 {
+        hex(c)
     } else {
-        None
+        format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])
+    }
+}
+
+/// `#RRGGBB`, `RRGGBB`, `#RGB` or `#RRGGBBAA` (the `#` is optional); alpha is 255 when not given.
+pub fn parse_hex(s: &str) -> Option<[u8; 4]> {
+    let s = s.trim();
+    let s = s.strip_prefix('#').unwrap_or(s);
+    // only hex digits: from_str_radix would also accept a leading '+'
+    if !s.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let pair = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).ok();
+    let one = |i: usize| u8::from_str_radix(&s[i..i + 1], 16).ok().map(|v| v * 17);
+    match s.len() {
+        6 => Some([pair(0)?, pair(2)?, pair(4)?, 255]),
+        8 => Some([pair(0)?, pair(2)?, pair(4)?, pair(6)?]),
+        3 => Some([one(0)?, one(1)?, one(2)?, 255]),
+        _ => None,
     }
 }
 
@@ -164,4 +174,22 @@ pub fn xml_escape(s: &str) -> String {
         }
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_codes() {
+        assert_eq!(parse_hex("#1f5ea0"), Some([0x1f, 0x5e, 0xa0, 255]));
+        assert_eq!(parse_hex("1F5EA0"), Some([0x1f, 0x5e, 0xa0, 255]));
+        assert_eq!(parse_hex(" #abc "), Some([0xaa, 0xbb, 0xcc, 255]));
+        assert_eq!(parse_hex("#11223380"), Some([0x11, 0x22, 0x33, 0x80]));
+        for bad in ["", "#", "#12", "#1234", "#12345", "#1234567", "#12345678a", "#ggg", "#+12+34", "##123456", "#é23"] {
+            assert_eq!(parse_hex(bad), None, "{bad:?}");
+        }
+        assert_eq!(hex_full([1, 2, 3, 255]), "#010203");
+        assert_eq!(hex_full([1, 2, 3, 128]), "#01020380");
+    }
 }

@@ -34,17 +34,18 @@ Get the newest build from the [releases page](https://github.com/Oneshotblu/Flow
 
 | Asset | What it is |
 |---|---|
-| `FlowchartMaster-Setup-<version>-r<release>.exe` | The installer. Double-click it — **no administrator rights** are needed. It copies the program to `%LOCALAPPDATA%\Programs\Flowchart Master`, adds Start-menu/desktop shortcuts, the `.orgm` file type and an entry in *Settings › Installed apps*; run over an older installation it upgrades it and keeps your projects and settings. |
-| `FlowchartMaster-<version>-r<release>-portable.zip` | The portable build, no installation needed. Unzip the `Flowchart Master` folder anywhere, keep your data next to it in `portable_data`, and run `FlowchartMaster.exe`. |
+| `FlowchartMaster-Setup-<version>.exe` | The installer. Double-click it — **no administrator rights** are needed. It copies the program to `%LOCALAPPDATA%\Programs\Flowchart Master`, adds Start-menu/desktop shortcuts, the `.orgm` file type and an entry in *Settings › Installed apps*; run over an older installation it upgrades it and keeps your projects and settings. |
+| `FlowchartMaster-<version>-Portable.zip` | The portable build, no installation needed. Unzip it anywhere, keep your data next to it in `portable_data`, and run `FlowchartMaster-<version>.exe`. |
 
-The release number shown in *Help › About*, in the installer and in Windows' file properties (`1.1.0.<release>`) is progressive: it lives in `release.txt` and goes up with every release, so two builds of the same version can still be told apart.
+Versions follow the semver number in `Cargo.toml` and grow with every release; the same version is shown in *Help › About*, in the installer and in the file names.
 
 ### How updates are found
 
-The program is one executable that also installs itself: a copy named `FlowchartMaster-Setup-<version>-r<release>.exe` (or started with `--install`) is the installer.
+The program is one executable that also installs itself: a copy named `FlowchartMaster-Setup-<version>.exe` (or started with `--install`) is the installer.
 
-- **At start-up** (and on *Help › Check for updates*) it asks GitHub for the newest published release of `Oneshotblu/FlowchartMaster` and compares it with itself: a higher version wins, or the same version with a higher release number. A release published without installers, or a repository without releases, is also searched for an uploaded Setup file. The check is plain HTTPS (`ureq`, pure-Rust TLS) and sends nothing but the request; the repository can be changed in *Tools › Settings › Updates*.
-- **A setup file you drop in a folder** works too, for machines that are not allowed online: the update folder is the one you configured in *Tools › Settings › Updates* (local disk or a network share), otherwise the folder the program was installed from (`install.json`). A newer `FlowchartMaster-Setup-*-r<N>.exe` found there is offered as *Install now / Later / Skip this release*.
+- **Automatically**: about 4 s after start-up and then every 12 hours (also on *Help › Check for updates*) it asks GitHub for the newest published release of `Oneshotblu/FlowchartMaster` and compares its semver version with its own: a higher version wins. A release published without installers, or a repository without releases, is also searched for an uploaded Setup file. The check is plain HTTPS (`ureq`, pure-Rust TLS) and sends nothing but the request; the repository can be changed in *Tools › Settings › Updates*.
+- **Red "Update" button**: when a newer version is published, a red *Update* button appears at the top right; it downloads the installer into your Downloads folder and offers *Install now* (or *Skip this release*, which hides the button until a newer version appears).
+- **A setup file you drop in a folder** works too, for machines that are not allowed online: the update folder is the one you configured in *Tools › Settings › Updates* (local disk or a network share), otherwise the folder the program was installed from (`install.json`). A newer `FlowchartMaster-Setup-<version>.exe` found there is offered as *Install now / Later / Skip this release*.
 - Installing saves the work, closes the program and starts the new installer in update mode (`--install --update`), which upgrades in place and restarts the program.
 
 You can check what the updater would do without opening the window:
@@ -57,13 +58,16 @@ FlowchartMaster --find-update [folder]         # which setup file would be offer
 ## Features
 
 **Editor**
-- Free canvas with zoom (wheel), pan, snapping, minimap, multi-selection and multi-resize.
-- Blocks of every common shape with text, photos and icons laid out inside them; connectors with straight, elbow or curved routing, arrowheads at either end, dashed lines and labels.
+- Free canvas with zoom (wheel), pan, grid snapping, pink alignment guides and snapping to recurring distances shown with coloured dimension lines (Alt disables snapping), minimap, multi-selection and multi-resize.
+- Blocks of every common shape with text, photos and icons laid out inside them; truly centred text (also in existing files and exports); connectors with straight, elbow or curved routing, arrowheads at either end, dashed lines and labels.
+- Connectors can be selected with a click, moved by their middle handle (curves change curvature, straight segments become orthogonal) and reconnected to another block by their end handles; locked elements stay locked.
+- Right-click any element for Copy format / Paste format (blocks onto blocks, connectors onto connectors); deleting a block also deletes its connectors without moving anything else.
 - Unlimited undo/redo, clipboard, align/distribute, grouping into reusable custom shapes, style templates.
-- Tabs for several diagrams in one project, project properties (name, category, author, tags, dates).
+- Tabs at the top for every open file or new diagram, reordered by dragging; diagrams inside a file are pages along the bottom (also draggable). Project properties (name, category, author, tags, dates).
 
 **Org charts**
 - Positions and subordinates with one click, vacant and temporary posts, department colouring.
+- Each organisational data field in the properties panel has a *Show in the box* checkbox, accepts two lines of text and the block grows in height to fit it; double-click an organisational block for a small form with the fields shown in the box (Ctrl+Enter confirms, Esc cancels).
 - Employee lists from CSV (Italian or English headers) build a whole chart; export the list back to CSV.
 
 **Picture and PDF reconstruction**
@@ -74,17 +78,19 @@ FlowchartMaster --find-update [folder]         # which setup file would be offer
 - Flowchart Master's own SVG and PDF exports re-open exactly as editable diagrams.
 
 **Layout**
-- Hierarchical layout (balanced or compact contour) for org charts and trees, layered Sugiyama-style layout for flowcharts and block diagrams, plus align and distribute.
+- Hierarchical layout (balanced or compact contour) for org charts and trees, layered Sugiyama-style layout for flowcharts and block diagrams, plus align and distribute; the toolbar has an *Auto-Layout* button next to the layout algorithm.
 
 **Look and output**
-- Themes: Original (the look read from the imported picture), Corporate, Minimal, Modern, Industrial, Technical, Monochrome, Colour-coded departments, Dark; custom palettes; light and dark interface; every installed Windows font.
+- Themes: Original (the look read from the imported picture), Corporate, Minimal, Modern, Industrial, Technical, Monochrome, Colour-coded departments, Dark; rounded and square themes drawn cleanly; custom palettes; an editable hex field in every colour picker whose typed colours join *Custom colours* (up to 12); light and dark interface; every installed Windows font.
 - Export PNG/JPG (96–600 DPI, transparent option), editable SVG, vector PDF, PowerPoint PPTX (native shapes, one slide per diagram), CSV employee lists.
 - Print A4, A3, A2, A1, A0, Letter or custom size, portrait/landscape, fit-to-page or multi-page tiling with row/column labels for posters.
 - English and Italian interface.
 
 **Your files**
 - `.orgm` projects are a single JSON file with the diagrams, the embedded pictures and the version history.
-- Auto-save every 60 s with a recovery copy offered at the next start after a crash or power cut; named versions inside the project.
+- Auto-save every 60 s with a recovery copy offered at the next start after a crash or power cut; named versions inside the project; every save (manual or automatic) shows a confirmation notice.
+- One program instance: files opened from Windows Explorer arrive as tabs in the window already open.
+- Sample models are available from *File › New from template*.
 - Portable mode: settings, recovery and samples stay in `portable_data` next to the executable.
 
 ## Build from source
@@ -104,17 +110,19 @@ cargo build --release
 
 The result is `target/release/FlowchartMaster.exe` — one self-contained file, no runtime to install.
 
-To make a proper release:
+### Publishing a release
+
+Set the version in `Cargo.toml` and add a `### New in X.Y.Z` section to `CHANGELOG.md`, then run:
 
 ```
-powershell -ExecutionPolicy Bypass -File package.ps1                     # next release number
-powershell -ExecutionPolicy Bypass -File package.ps1 -Keep               # same release number again
-powershell -ExecutionPolicy Bypass -File package.ps1 -Publish [-Notes "..."]   # and publish on GitHub
+powershell -ExecutionPolicy Bypass -File .\publish-release.ps1
 ```
 
-It raises (or keeps) the number in `release.txt`, builds, and writes the installer `dist/FlowchartMaster-Setup-<version>-r<release>.exe` plus the portable folder `dist/Flowchart Master/` with the guide and samples, zipped as `dist/FlowchartMaster-<version>-r<release>-portable.zip`.
+It builds the packages with `build-dist.ps1` (which strips personal paths from the executable, runs the self-test and writes `dist/FlowchartMaster-Setup-<version>.exe` and `dist/FlowchartMaster-<version>-Portable.zip`), commits and pushes to `main`, creates the GitHub release with tag `v<version>` and title `Flowchart Master <version>`, and uploads both files. The GitHub login comes from Git Credential Manager.
 
-`-Publish` builds, packages, and publishes a GitHub release with both files (uses the GitHub login stored by Git Credential Manager); the build also strips personal paths from the executable, so the published binaries do not show where they were compiled.
+Options:
+- `-DryRun` prints the version, the tag and the release notes without building, committing or writing anything on GitHub.
+- `-Bump` moves `Cargo.toml` to the next patch version when this version is already published on GitHub; without `-Bump` the script stops and suggests the next version.
 
 For development, `cargo run` starts a debug build; use `cargo run --release` for full speed.
 
@@ -164,11 +172,11 @@ Flowchart Master is written in **Rust** and ships as a single executable, so not
 | `src/layout.rs` | automatic layouts, align/distribute, validation |
 | `src/theme.rs` | themes (incl. Original and Dark), palettes, department colours |
 | `src/fonts.rs`, `src/icons.rs` | interface looks and colours, system fonts, icons |
-| `src/update.rs` | name, release number, installer, uninstaller, updates |
+| `src/update.rs` | name, version, installer, uninstaller, updates |
 | `src/vision.rs`, `src/recog.rs`, `src/ocr.rs`, `src/wizard.rs` | picture pre-processing, recognition, OCR, import wizard |
 | `src/export_svg.rs`, `src/export_pdf.rs`, `src/interop.rs` | SVG/PNG/JPG, PDF/print, PPTX, CSV, SVG import |
 | `src/util.rs`, `src/samples.rs`, `src/i18n.rs`, `src/settings.rs`, `src/selftest.rs` | helpers, templates, Italian/English, settings & recovery, automated checks |
-| `build.rs`, `package.ps1`, `release.txt` | icon and version info, release packaging, release number |
+| `build.rs`, `build-dist.ps1`, `publish-release.ps1`, `CHANGELOG.md` | icon and version info, release packaging, release publishing, version history |
 
 </details>
 

@@ -29,6 +29,7 @@ mod render;
 mod samples;
 mod selftest;
 mod settings;
+mod single;
 mod theme;
 mod ui_dialogs;
 mod ui_main;
@@ -122,7 +123,7 @@ fn main() -> eframe::Result<()> {
         return run_setup(args.iter().any(|a| a == "--update"), None);
     }
     let mut mode = app::Mode::Normal;
-    let mut open = None;
+    let mut open: Vec<std::path::PathBuf> = Vec::new();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -162,10 +163,15 @@ fn main() -> eframe::Result<()> {
                 println!("{}", rec.log.join("; "));
                 return Ok(());
             }
-            a if !a.starts_with("--") => open = Some(std::path::PathBuf::from(a)),
+            a if !a.starts_with("--") => open.push(std::path::PathBuf::from(a)),
             _ => {}
         }
         i += 1;
+    }
+    // one program window: a second normal start hands its files to the first and leaves.
+    // Check runs (--screenshot, --self-test, …) never take part, so they start whatever is open.
+    if mode == app::Mode::Normal && !single::first_or_forward(&open) {
+        return Ok(());
     }
     let mut vp = egui::ViewportBuilder::default()
         .with_title(update::APP_NAME)

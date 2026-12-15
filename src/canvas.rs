@@ -13,7 +13,8 @@ const SEL_COLOR: Color32 = Color32::from_rgb(30, 120, 230);
 /// Zoom per scrolled point: one wheel notch (~50 points) ≈ ×1.16.
 pub const WHEEL_ZOOM_RATE: f32 = 0.003;
 
-pub fn node_at(d: &Diagram, p: Pos2) -> Option<Id> {
+/// The block under `p`, not counting containers (groups and lanes).
+pub fn node_at_solid(d: &Diagram, p: Pos2) -> Option<Id> {
     for n in d.nodes.iter().rev().filter(|n| !n.shape.is_container()) {
         let r = node_rect(n);
         if !r.expand(2.0).contains(p) {
@@ -23,7 +24,12 @@ pub fn node_at(d: &Diagram, p: Pos2) -> Option<Id> {
             return Some(n.id);
         }
     }
-    d.nodes.iter().rev().filter(|n| n.shape.is_container()).find(|n| node_rect(n).contains(p)).map(|n| n.id)
+    None
+}
+
+/// The element under `p`: a block first, a container only when no block is there.
+pub fn node_at(d: &Diagram, p: Pos2) -> Option<Id> {
+    node_at_solid(d, p).or_else(|| d.nodes.iter().rev().filter(|n| n.shape.is_container()).find(|n| node_rect(n).contains(p)).map(|n| n.id))
 }
 
 fn handle_rects(r: Rect) -> [Rect; 8] {
@@ -40,6 +46,165 @@ fn handle_rects(r: Rect) -> [Rect; 8] {
         pos2(r.left(), c.y),
     ];
     pts.map(|p| Rect::from_center_size(p, s))
+}
+
+/// Screen positions of a selected connector's handles.
+pub(crate) struct EdgeHandles {
+    pub id: Id,
+    pub start: Pos2,
+    pub end: Pos2,
+    pub mid: Option<Pos2>,
+}
+
+/// The `mid` value that puts an orthogonal route's middle segment at `p`. None when the route has no
+/// movable middle segment: not the 4 points of a plain bend, or ends level with each other (no spread to measure).
+pub(crate) fn mid_from_point(pts: &[Pos2], p: Pos2) -> Option<f32> {
+    if pts.len() != 4 {
+        return None;
+    }
+    let (p0, p3, a, b) = (pts[0], pts[3], pts[1], pts[2]);
+    let v = if (a.y - b.y).abs() < 0.5 {
+        let den = p3.y - p0.y;
+        if den.abs() < 1.0 {
+            return None;
+        }
+        (p.y - p0.y) / den
+    } else if (a.x - b.x).abs() < 0.5 {
+        let den = p3.x - p0.x;
+        if den.abs() < 1.0 {
+            return None;
+        }
+        (p.x - p0.x) / den
+    } else {
+        return None;
+    };
+    v.is_finite().then(|| v.clamp(0.05, 0.95))
+}
+
+// ---------------------------------------------------------------- recurring distances
+const DIST_COLOR: Color32 = Color32::from_rgb(0, 160, 150);
+
+/// A block as the distance snap sees it: its box and shape.
+type Item = (Rect, ShapeKind);
+
+/// A recurring distance the dragged block can land on.
+pub(crate) struct DistHit {
+    /// How far the block still has to move along the axis to land on it.
+    pub diff: f32,
+    /// The neighbour the block keeps that distance from, and whether it lies before the block.
+    pub nb: Rect,
+    pub before: bool,
+    /// Every pair of other blocks that already has this distance.
+    pub pairs: Vec<DistMark>,
+}
+
+fn span(r: Rect, horiz: bool) -> (f32, f32) {
+    if horiz {
+        (r.left(), r.right())
+    } else {
+        (r.top(), r.bottom())
+    }
+}
+
+/// The stretch two blocks share across the axis, when they sit on the same row (`horiz`) or column.
+fn shared(a: Rect, b: Rect, horiz: bool) -> Option<(f32, f32)> {
+    let ((a0, a1), (b0, b1)) = (span(a, !horiz), span(b, !horiz));
+    let (lo, hi) = (a0.max(b0), a1.min(b1));
+    (hi - lo > (0.4 * (a1 - a0).min(b1 - b0)).max(1.0)).then_some((lo, hi))
+}
+
+/// For every block, the gap to the nearest block after it on the same row / column: (index, index after, mark).
+fn neighbour_gaps(items: &[Item], horiz: bool) -> Vec<(usize, usize, DistMark)> {
+    let mut out = Vec::new();
+    for (i, a) in items.iter().enumerate() {
+        let end = span(a.0, horiz).1;
+        let mut best: Option<(usize, f32, (f32, f32))> = None;
+        for (j, b) in items.iter().enumerate() {
+            let gap = span(b.0, horiz).0 - end;
+            if i == j || gap < 2.0 || best.map_or(false, |x| gap >= x.1) {
+                continue;
+            }
+            if let Some(sh) = shared(a.0, b.0, horiz) {
+                best = Some((j, gap, sh));
+            }
+        }
+        if let Some((j, gap, (lo, hi))) = best {
+            out.push((i, j, DistMark { horiz, from: end, to: end + gap, at: (lo + hi) * 0.5 }));
+        }
+    }
+    out
+}
+
+/// Look for a distance that already recurs among the other blocks of a row (`horiz`) or column and
+/// that the dragged box `bb` is within `thr` of having to its neighbour before or after. Pairs of
+/// similar blocks (same shape, similar size) are preferred; among equals the nearest wins.
+pub(crate) fn dist_snap(items: &[Item], bb: Rect, mover: ShapeKind, thr: f32, horiz: bool) -> Option<DistHit> {
+    let gaps = neighbour_gaps(items, horiz);
+    if gaps.is_empty() {
+        return None;
+    }
+    let (s0, s1) = span(bb, horiz);
+    let (mut prev, mut next): (Option<(usize, f32)>, Option<(usize, f32)>) = (None, None);
+    for (i, it) in items.iter().enumerate() {
+        if shared(it.0, bb, horiz).is_none() {
+            continue;
+        }
+        let (r0, r1) = span(it.0, horiz);
+        let (gp, gn) = (s0 - r1, r0 - s1);
+        if gp >= 2.0 && prev.map_or(true, |p| gp < p.1) {
+            prev = Some((i, gp));
+        }
+        if gn >= 2.0 && next.map_or(true, |n| gn < n.1) {
+            next = Some((i, gn));
+        }
+    }
+    let like = |a: Item, b: Item| {
+        a.1 == b.1 && (a.0.width() - b.0.width()).abs() <= 0.25 * a.0.width().max(b.0.width()) && (a.0.height() - b.0.height()).abs() <= 0.25 * a.0.height().max(b.0.height())
+    };
+    let me: Item = (bb, mover);
+    let mut best: Option<(u8, f32, usize, bool, f32, f32)> = None; // rank, |diff|, neighbour, before, diff, gap
+    for (a, b, m) in &gaps {
+        let gv = m.to - m.from;
+        let rank = !(like(items[*a], items[*b]) || like(items[*a], me) || like(items[*b], me)) as u8;
+        for (before, nb) in [(true, prev), (false, next)] {
+            let Some((ni, gc)) = nb else { continue };
+            let diff = if before { gv - gc } else { gc - gv };
+            // never push the block into its neighbour on the other side
+            if diff.abs() >= thr || prev.map_or(false, |p| p.1 + diff < 1.0) || next.map_or(false, |n| n.1 - diff < 1.0) {
+                continue;
+            }
+            if best.map_or(true, |x| (rank, diff.abs()) < (x.0, x.1)) {
+                best = Some((rank, diff.abs(), ni, before, diff, gv));
+            }
+        }
+    }
+    let (_, _, ni, before, diff, gap) = best?;
+    let pairs = gaps.iter().filter(|g| ((g.2.to - g.2.from) - gap).abs() < 0.5).map(|g| g.2).take(48).collect();
+    Some(DistHit { diff, nb: items[ni].0, before, pairs })
+}
+
+/// Dimension line with arrows and the value, for a highlighted distance.
+fn draw_dist_mark(painter: &egui::Painter, view: &View, m: &DistMark) {
+    let at = |t: f32| if m.horiz { view.s(pos2(t, m.at)) } else { view.s(pos2(m.at, t)) };
+    let (a, b) = (at(m.from), at(m.to));
+    let stroke = Stroke::new(1.3, DIST_COLOR);
+    painter.line_segment([a, b], stroke);
+    let len = (b - a).length();
+    if len > 2.0 {
+        let dir = (b - a) / len;
+        let perp = vec2(-dir.y, dir.x);
+        for (p, sgn) in [(a, 1.0), (b, -1.0)] {
+            painter.line_segment([p + perp * 5.0, p - perp * 5.0], stroke);
+            if len > 16.0 {
+                let base = p + dir * (7.0 * sgn);
+                painter.add(egui::Shape::convex_polygon(vec![p, base + perp * 3.5, base - perp * 3.5], DIST_COLOR, Stroke::NONE));
+            }
+        }
+    }
+    let galley = painter.layout_no_wrap(format!("{}", (m.to - m.from).round() as i32), FontId::proportional(11.0), Color32::WHITE);
+    let pill = Rect::from_center_size(a + (b - a) * 0.5, galley.size() + vec2(8.0, 4.0));
+    painter.rect_filled(pill, 3.0, DIST_COLOR);
+    painter.galley(pill.center() - galley.size() * 0.5, galley, Color32::WHITE);
 }
 
 fn conn_handles(r: Rect) -> [(Side, Pos2); 4] {
@@ -188,6 +353,21 @@ impl App {
                     }
                 }
                 if !handled {
+                    // handles of the selected connector: both ends and the middle
+                    if let Some(h) = self.edge_handles(&routes, &view) {
+                        if (h.start - p).length() < 9.0 {
+                            self.drag = Drag::EdgeEnd { id: h.id, from_end: true };
+                            handled = true;
+                        } else if (h.end - p).length() < 9.0 {
+                            self.drag = Drag::EdgeEnd { id: h.id, from_end: false };
+                            handled = true;
+                        } else if h.mid.map(|m| (m - p).length() < 9.0).unwrap_or(false) {
+                            self.drag = Drag::EdgeMid { id: h.id, pushed: false, start: p };
+                            handled = true;
+                        }
+                    }
+                }
+                if !handled {
                     // connection handles around the hovered or selected node
                     let cands: Vec<Id> = hovered_node.into_iter().chain(single.as_ref().map(|n| n.id)).collect();
                     for cid in cands {
@@ -204,16 +384,11 @@ impl App {
                         }
                     }
                 }
-                if !handled && self.sel_edges.len() == 1 && self.sel.is_empty() {
-                    if let Some(mh) = self.edge_mid_handle(&routes, &view) {
-                        if (mh - p).length() < 9.0 {
-                            self.drag = Drag::EdgeMid { id: self.sel_edges[0], pushed: false };
-                            handled = true;
-                        }
-                    }
-                }
                 if !handled {
-                    if let Some(id) = node_at(self.d(), pdg) {
+                    // a block wins over a connector, a connector over the container behind it
+                    let edge_hit = self.edge_at(&routes, pdg, 6.0 / view.zoom);
+                    let hit = node_at_solid(self.d(), pdg).or_else(|| if edge_hit.is_none() { node_at(self.d(), pdg) } else { None });
+                    if let Some(id) = hit {
                         if mods.ctrl || mods.shift || mods.command {
                             let grp = self.with_group(&[id]);
                             if self.sel.contains(&id) {
@@ -239,7 +414,7 @@ impl App {
                             }
                             self.drag = Drag::Move { start: pdg, orig, pushed: false, anchor: id };
                         }
-                    } else if let Some(eid) = self.edge_at(&routes, pdg, 6.0 / view.zoom) {
+                    } else if let Some(eid) = edge_hit {
                         if mods.ctrl || mods.shift {
                             if let Some(i) = self.sel_edges.iter().position(|x| *x == eid) {
                                 self.sel_edges.remove(i);
@@ -249,6 +424,11 @@ impl App {
                         } else {
                             self.sel.clear();
                             self.sel_edges = vec![eid];
+                            // dragging an orthogonal connector moves its middle segment
+                            let ortho = self.d().edge(eid).map(|e| e.routing == Routing::Orthogonal).unwrap_or(false);
+                            if ortho && self.edge_handles(&routes, &view).map(|h| h.mid.is_some()).unwrap_or(false) {
+                                self.drag = Drag::EdgeMid { id: eid, pushed: false, start: p };
+                            }
                         }
                     } else {
                         if !(mods.ctrl || mods.shift) {
@@ -265,6 +445,7 @@ impl App {
         let down = ctx.input(|i| i.pointer.primary_down() || i.pointer.button_down(egui::PointerButton::Middle));
         let delta = ctx.input(|i| i.pointer.delta());
         self.guides.clear();
+        self.dist_marks.clear();
         self.hover_parent = None;
         if down {
             let p = pointer.unwrap_or(rect.center());
@@ -365,22 +546,10 @@ impl App {
                         }
                     }
                 }
-                Drag::EdgeMid { id, pushed } => {
-                    if let Some(pts) = routes.get(&id) {
-                        if pts.len() >= 4 {
-                            let (p0, p3) = (pts[0], pts[pts.len() - 1]);
-                            let m = pts.len() / 2;
-                            let (a, b) = (pts[m - 1], pts[m]);
-                            let v = if (a.y - b.y).abs() < 0.5 { (pdg.y - p0.y) / (p3.y - p0.y) } else { (pdg.x - p0.x) / (p3.x - p0.x) };
-                            if v.is_finite() {
-                                if !pushed {
-                                    self.push_undo("");
-                                    self.drag = Drag::EdgeMid { id, pushed: true };
-                                }
-                                if let Some(e) = self.dm().edge_mut(id) {
-                                    e.mid = v.clamp(0.05, 0.95);
-                                }
-                            }
+                Drag::EdgeMid { id, pushed, start } => {
+                    if pushed || (p - start).length() > 3.0 {
+                        if self.edge_mid_drag(id, &routes, pdg, pushed) && !pushed {
+                            self.drag = Drag::EdgeMid { id, pushed: true, start };
                         }
                     }
                 }
@@ -437,6 +606,14 @@ impl App {
                         self.sel_edges = es;
                     }
                 }
+                Drag::EdgeEnd { id, from_end } => {
+                    // dropped on a block: the connector now ends there; anywhere else (also on a group or lane) it stays as it was
+                    if let Some(tg) = node_at_solid(self.d(), pdg) {
+                        if self.reconnect_edge(id, from_end, tg) {
+                            self.set_status(t("edge.reconnected"));
+                        }
+                    }
+                }
                 Drag::Connect { from } => {
                     let target = node_at(self.d(), pdg).filter(|t| *t != from);
                     match target {
@@ -479,9 +656,10 @@ impl App {
         if resp.double_clicked() && self.tool == Tool::Select {
             if let Some(p) = pointer {
                 let pdg = view.d(p);
-                if let Some(id) = node_at(self.d(), pdg) {
+                let on_edge = self.edge_at(&routes, pdg, 6.0 / view.zoom).is_some();
+                if let Some(id) = node_at_solid(self.d(), pdg).or_else(|| if on_edge { None } else { node_at(self.d(), pdg) }) {
                     self.start_edit(id);
-                } else if self.edge_at(&routes, pdg, 6.0 / view.zoom).is_none() {
+                } else if !on_edge {
                     let item = if self.d().kind == DiagramKind::OrgChart { LibItem::Org(0) } else { LibItem::Shape(ShapeKind::Rounded) };
                     let ids = self.add_item(item, pdg);
                     if let Some(id) = ids.first() {
@@ -506,13 +684,18 @@ impl App {
         if resp.secondary_clicked() {
             if let Some(p) = pointer {
                 let pdg = view.d(p);
-                if let Some(id) = node_at(self.d(), pdg) {
+                // right-clicking something not yet selected selects it first
+                let edge_hit = self.edge_at(&routes, pdg, 6.0 / view.zoom);
+                let hit = node_at_solid(self.d(), pdg).or_else(|| if edge_hit.is_none() { node_at(self.d(), pdg) } else { None });
+                if let Some(id) = hit {
                     if !self.sel.contains(&id) {
                         self.select_only(id);
                     }
-                } else if let Some(eid) = self.edge_at(&routes, pdg, 6.0 / view.zoom) {
-                    self.sel.clear();
-                    self.sel_edges = vec![eid];
+                } else if let Some(eid) = edge_hit {
+                    if !self.sel_edges.contains(&eid) {
+                        self.sel.clear();
+                        self.sel_edges = vec![eid];
+                    }
                 }
             }
         }
@@ -524,8 +707,12 @@ impl App {
         for id in &self.sel {
             if let Some(n) = d.node(*id) {
                 let sr = view.rect(node_rect(n)).expand(3.0);
-                for seg in dash_polyline(&[sr.left_top(), sr.right_top(), sr.right_bottom(), sr.left_bottom(), sr.left_top()], Dash::Dashed, 1.0) {
-                    painter.add(egui::Shape::line(seg, Stroke::new(1.3, SEL_COLOR)));
+                if n.shape.is_container() {
+                    for seg in dash_polyline(&[sr.left_top(), sr.right_top(), sr.right_bottom(), sr.left_bottom(), sr.left_top()], Dash::Dashed, 1.0) {
+                        painter.add(egui::Shape::line(seg, Stroke::new(1.3, SEL_COLOR)));
+                    }
+                } else {
+                    draw_halo(&painter, &view, n, 3.0, Stroke::new(1.3, SEL_COLOR), true);
                 }
                 if n.locked {
                     let lr = Rect::from_min_size(sr.right_top() + vec2(-14.0, -14.0), vec2(12.0, 12.0));
@@ -544,9 +731,16 @@ impl App {
                 }
             }
         }
-        if self.sel_edges.len() == 1 && self.sel.is_empty() {
-            if let Some(mh) = self.edge_mid_handle(&routes, &view) {
-                painter.circle(mh, 5.0, Color32::from_rgb(255, 200, 40), Stroke::new(1.2, SEL_COLOR));
+        if let Some(h) = self.edge_handles(&routes, &view) {
+            // both ends (drag onto another block to reconnect) and the middle segment
+            for end in [h.start, h.end] {
+                painter.circle(end, 5.5, Color32::WHITE, Stroke::new(1.6, SEL_COLOR));
+            }
+            if let Some(m) = h.mid {
+                painter.circle(m, 5.0, Color32::from_rgb(255, 200, 40), Stroke::new(1.2, SEL_COLOR));
+            }
+            if matches!(self.drag, Drag::None) && pointer.map(|p| [Some(h.start), Some(h.end), h.mid].iter().flatten().any(|x| (*x - p).length() < 9.0)).unwrap_or(false) {
+                ctx.set_cursor_icon(egui::CursorIcon::Grab);
             }
         }
         let d = &self.project.diagrams[self.cur];
@@ -555,7 +749,7 @@ impl App {
                 if let Some(n) = d.node(hid).filter(|n| !n.shape.is_container()) {
                     let sr = view.rect(node_rect(n));
                     if Some(hid) == hovered_node && !self.sel.contains(&hid) {
-                        painter.rect_stroke(sr.expand(2.0), 3.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(30, 120, 230, 120)), egui::StrokeKind::Outside);
+                        draw_halo(&painter, &view, n, 2.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(30, 120, 230, 120)), false);
                     }
                     for (_, hp) in conn_handles(sr) {
                         let hot = pointer.map(|p| (p - hp).length() < 8.0).unwrap_or(false);
@@ -566,7 +760,7 @@ impl App {
         }
         if let Some(hp) = self.hover_parent.and_then(|h| d.node(h)) {
             let sr = view.rect(node_rect(hp)).expand(4.0);
-            painter.rect_stroke(sr, 4.0, Stroke::new(3.0, Color32::from_rgb(40, 170, 80)), egui::StrokeKind::Outside);
+            draw_halo(&painter, &view, hp, 4.0, Stroke::new(3.0, Color32::from_rgb(40, 170, 80)), false);
             painter.text(sr.center_top() - vec2(0.0, 6.0), egui::Align2::CENTER_BOTTOM, if crate::i18n::is_italian() { "Rilascia: riporta a questa posizione" } else { "Drop: report to this position" }, FontId::proportional(12.0), Color32::from_rgb(20, 120, 50));
         }
         for (vertical, c) in &self.guides {
@@ -579,6 +773,22 @@ impl App {
                 painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, col));
             }
         }
+        for m in &self.dist_marks {
+            draw_dist_mark(&painter, &view, m);
+        }
+        if let (Drag::EdgeEnd { id, from_end }, Some(p)) = (&self.drag, pointer) {
+            // a connector end being carried: line from the other end, target block highlighted
+            if let (Some(pts), Some(e)) = (routes.get(id), d.edge(*id)) {
+                let fixed = if *from_end { pts[pts.len() - 1] } else { pts[0] };
+                painter.line_segment([view.s(fixed), p], Stroke::new(2.0, SEL_COLOR));
+                painter.circle_filled(p, 4.0, SEL_COLOR);
+                let own = if *from_end { e.from } else { e.to };
+                let other = if *from_end { e.to } else { e.from };
+                if let Some(tg) = node_at_solid(d, view.d(p)).filter(|t| *t != own && *t != other).and_then(|t| d.node(t)) {
+                    draw_halo(&painter, &view, tg, 3.0, Stroke::new(2.5, Color32::from_rgb(40, 170, 80)), false);
+                }
+            }
+        }
         if let (Drag::Rubber { start }, Some(p)) = (&self.drag, pointer) {
             let r = Rect::from_two_pos(*start, p);
             painter.rect(r, 0.0, Color32::from_rgba_unmultiplied(30, 120, 230, 30), Stroke::new(1.0, SEL_COLOR), egui::StrokeKind::Middle);
@@ -589,7 +799,11 @@ impl App {
                 painter.line_segment([a, p], Stroke::new(2.0, SEL_COLOR));
                 painter.circle_filled(p, 4.0, SEL_COLOR);
                 if let Some(tg) = node_at(d, view.d(p)).filter(|t| t != from).and_then(|t| d.node(t)) {
-                    painter.rect_stroke(view.rect(node_rect(tg)).expand(3.0), 3.0, Stroke::new(2.5, Color32::from_rgb(40, 170, 80)), egui::StrokeKind::Outside);
+                    if tg.shape.is_container() {
+                        painter.rect_stroke(view.rect(node_rect(tg)).expand(3.0), 3.0, Stroke::new(2.5, Color32::from_rgb(40, 170, 80)), egui::StrokeKind::Outside);
+                    } else {
+                        draw_halo(&painter, &view, tg, 3.0, Stroke::new(2.5, Color32::from_rgb(40, 170, 80)), false);
+                    }
                 }
             }
         }
@@ -634,8 +848,11 @@ impl App {
         self.inline_editor(&ctx, &view);
     }
 
-    fn snap_move(&mut self, orig: &[(Id, f32, f32)], anchor: Id, dv: Vec2, zoom: f32, no_snap: bool) -> Vec2 {
+    /// Snap a block drag: alignment guides, recurring distances and the grid. Per axis the closer
+    /// of a guide and a recurring distance wins; the grid only applies when neither does.
+    pub(crate) fn snap_move(&mut self, orig: &[(Id, f32, f32)], anchor: Id, dv: Vec2, zoom: f32, no_snap: bool) -> Vec2 {
         let d = self.d();
+        let dv0 = dv;
         let mut dv = dv;
         let moving: HashSet<Id> = orig.iter().map(|o| o.0).collect();
         let mut bb: Option<Rect> = None;
@@ -649,10 +866,12 @@ impl App {
         let thr = 6.0 / zoom;
         let mut gx: Option<(f32, f32)> = None;
         let mut gy: Option<(f32, f32)> = None;
+        let (mut hx, mut hy): (Option<DistHit>, Option<DistHit>) = (None, None);
         if self.settings.show_guides && !no_snap {
             let mx = [bb.left(), bb.center().x, bb.right()];
             let my = [bb.top(), bb.center().y, bb.bottom()];
             let visible = Rect::from_two_pos(self.last_view.d(self.canvas_rect.min), self.last_view.d(self.canvas_rect.max));
+            let mut items: Vec<Item> = Vec::new();
             for n in d.nodes.iter().filter(|n| !moving.contains(&n.id)) {
                 let r = node_rect(n);
                 if !r.intersects(visible) {
@@ -674,26 +893,51 @@ impl App {
                         }
                     }
                 }
+                if !n.shape.is_container() {
+                    items.push((r, n.shape));
+                }
+            }
+            // shortcut: pairs are compared one by one, so a very crowded screen skips the distance snap
+            if items.len() <= 300 {
+                let mover = d.node(anchor).map(|n| n.shape).unwrap_or(ShapeKind::Rect);
+                hx = dist_snap(&items, bb, mover, thr, true);
+                hy = dist_snap(&items, bb, mover, thr, false);
             }
         }
         let snap = d.snap && !no_snap;
         let g = d.grid.max(1.0);
         let a = orig.iter().find(|o| o.0 == anchor).copied().unwrap_or(orig[0]);
-        match gx {
-            Some((diff, c)) => {
-                dv.x += diff;
-                self.guides.push((true, c));
-            }
-            None if snap => dv.x = ((a.1 + dv.x) / g).round() * g - a.1,
-            None => {}
+        let dist_wins = |guide: Option<(f32, f32)>, hit: &Option<DistHit>| match (guide, hit) {
+            (Some(g), Some(h)) => h.diff.abs() < g.0.abs(),
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        let (wx, wy) = (dist_wins(gx, &hx), dist_wins(gy, &hy));
+        if wx {
+            dv.x += hx.as_ref().map_or(0.0, |h| h.diff);
+        } else if let Some((diff, c)) = gx {
+            dv.x += diff;
+            self.guides.push((true, c));
+        } else if snap {
+            dv.x = ((a.1 + dv.x) / g).round() * g - a.1;
         }
-        match gy {
-            Some((diff, c)) => {
-                dv.y += diff;
-                self.guides.push((false, c));
+        if wy {
+            dv.y += hy.as_ref().map_or(0.0, |h| h.diff);
+        } else if let Some((diff, c)) = gy {
+            dv.y += diff;
+            self.guides.push((false, c));
+        } else if snap {
+            dv.y = ((a.2 + dv.y) / g).round() * g - a.2;
+        }
+        // highlight the distance: every pair that has it, and the one just made with the neighbour
+        let fin = bb.translate(dv - dv0);
+        for (win, hit, horiz) in [(wx, &hx, true), (wy, &hy, false)] {
+            let Some(h) = hit.as_ref().filter(|_| win) else { continue };
+            self.dist_marks.extend(h.pairs.iter().copied());
+            if let Some((lo, hi)) = shared(h.nb, fin, horiz) {
+                let (from, to) = if h.before { (span(h.nb, horiz).1, span(fin, horiz).0) } else { (span(fin, horiz).1, span(h.nb, horiz).0) };
+                self.dist_marks.push(DistMark { horiz, from, to, at: (lo + hi) * 0.5 });
             }
-            None if snap => dv.y = ((a.2 + dv.y) / g).round() * g - a.2,
-            None => {}
         }
         dv
     }
@@ -711,18 +955,69 @@ impl App {
         best.map(|b| b.0)
     }
 
-    fn edge_mid_handle(&self, routes: &HashMap<Id, Vec<Pos2>>, view: &View) -> Option<Pos2> {
-        let id = *self.sel_edges.first()?;
-        let e = self.d().edge(id)?;
-        if e.routing != Routing::Orthogonal {
+    /// Handles of the single selected connector (screen positions): both ends, and the middle
+    /// segment when there is one to move. None for locked connectors.
+    pub(crate) fn edge_handles(&self, routes: &HashMap<Id, Vec<Pos2>>, view: &View) -> Option<EdgeHandles> {
+        if self.sel_edges.len() != 1 || !self.sel.is_empty() {
             return None;
         }
-        let pts = routes.get(&id)?;
-        if pts.len() < 4 {
-            return None;
+        let id = self.sel_edges[0];
+        let e = self.d().edge(id).filter(|e| !e.locked)?;
+        let pts = routes.get(&id).filter(|p| p.len() >= 2)?;
+        let (first, last) = (pts[0], pts[pts.len() - 1]);
+        let mid = if e.routing == Routing::Orthogonal {
+            mid_from_point(pts, Pos2::ZERO).map(|_| pts[1] + (pts[2] - pts[1]) * 0.5)
+        } else if (first.x - last.x).abs() < 2.0 || (first.y - last.y).abs() < 2.0 {
+            None // a straight run between aligned ends has nothing to bend
+        } else if e.routing == Routing::Curved {
+            Some(pts[pts.len() / 4]) // the point `curve_mid_from_point` moves along
+        } else {
+            // dragging turns it orthogonal: only offered when that route has a middle segment
+            self.ortho_probe(e).and_then(|q| mid_from_point(&q, Pos2::ZERO)).map(|_| polyline_mid(pts).0)
+        };
+        Some(EdgeHandles { id, start: view.s(first), end: view.s(last), mid: mid.map(|m| view.s(m)) })
+    }
+
+    /// The route connector `e` would have if it were orthogonal.
+    fn ortho_probe(&self, e: &Edge) -> Option<Vec<Pos2>> {
+        let mut q = e.clone();
+        q.routing = Routing::Orthogonal;
+        route_edge(self.d(), &q)
+    }
+
+    /// The `mid` that brings a curved connector's handle (a quarter along it) closest to `p`. That point
+    /// moves along a straight line as `mid` changes, so two probes give the line and `p` is projected on it.
+    fn curve_mid_from_point(&self, e: &Edge, p: Pos2) -> Option<f32> {
+        let at = |m: f32| route_edge(self.d(), &Edge { mid: m, ..e.clone() }).map(|v| v[v.len() / 4]);
+        let (h0, h1) = (at(0.25)?, at(0.75)?);
+        let w = (h1 - h0) * 2.0; // movement per unit of mid
+        (w.length_sq() > 1e-3).then(|| (0.25 + (p - h0).dot(w) / w.length_sq()).clamp(0.05, 0.95))
+    }
+
+    /// Put the middle segment of connector `id` at the pointer `p` (diagram coordinates). A straight
+    /// connector becomes orthogonal first; a curved one stays curved and bends more or less instead.
+    /// `pushed` = the undo step was already taken.
+    /// Returns false, changing nothing, when the connector is locked or has no middle segment to move.
+    pub(crate) fn edge_mid_drag(&mut self, id: Id, routes: &HashMap<Id, Vec<Pos2>>, p: Pos2, pushed: bool) -> bool {
+        let Some(e) = self.d().edge(id).filter(|e| !e.locked).cloned() else { return false };
+        let curved = e.routing == Routing::Curved;
+        let v = if curved {
+            self.curve_mid_from_point(&e, p)
+        } else {
+            let pts = if e.routing == Routing::Orthogonal { routes.get(&id).cloned() } else { self.ortho_probe(&e) };
+            pts.and_then(|pts| mid_from_point(&pts, p))
+        };
+        let Some(v) = v else { return false };
+        if !pushed {
+            self.push_undo("");
         }
-        let m = pts.len() / 2;
-        Some(view.s(pts[m - 1] + (pts[m] - pts[m - 1]) * 0.5))
+        if let Some(m) = self.dm().edge_mut(id) {
+            if !curved {
+                m.routing = Routing::Orthogonal;
+            }
+            m.mid = v;
+        }
+        true
     }
 
     fn minimap_bounds(&self, view: &View) -> Option<(Rect, f32)> {
@@ -801,12 +1096,10 @@ impl App {
         }
         let text = match &n.org {
             Some(o) => {
-                let mut s = format!("{}\n{}", o.title, o.name);
-                if o.show_department || !o.department.is_empty() {
-                    s.push('\n');
-                    s.push_str(&o.department);
-                }
-                s
+                let mut o = o.clone();
+                let idx = org_visible(&o);
+                let f = org_texts(&mut o);
+                idx.iter().map(|i| f[*i].clone()).collect::<Vec<_>>().join(&FIELD_SEP.to_string())
             }
             None => n.text.clone(),
         };
@@ -819,11 +1112,10 @@ impl App {
         let mut m = n.clone();
         match m.org.as_mut() {
             Some(o) => {
-                let lines: Vec<&str> = ed.text.split('\n').collect();
-                o.title = lines.first().map(|s| s.trim().to_string()).unwrap_or_default();
-                o.name = lines.get(1).map(|s| s.trim().to_string()).unwrap_or_default();
-                if lines.len() > 2 {
-                    o.department = lines[2..].join(" ").trim().to_string();
+                let idx = org_visible(o);
+                let mut f = org_texts(o);
+                for (i, v) in idx.iter().zip(ed.text.split(FIELD_SEP)) {
+                    *f[*i] = v.trim().to_string();
                 }
                 if !o.name.is_empty() && o.status == PositionStatus::Vacant {
                     o.status = PositionStatus::Occupied;
@@ -832,12 +1124,22 @@ impl App {
             None => m.text = ed.text.clone(),
         }
         if m != n {
+            // a block whose text no longer fits grows (never shrinks)
+            let h = crate::content::fit_height(&m, &EguiMeasure { ctx: &self.measure_ctx }, &labels());
+            let grew = h > m.h + 0.5;
+            if grew {
+                m.h = h;
+            }
+            let is_org = m.org.is_some();
             self.push_undo("");
             if let Some(x) = self.dm().node_mut(ed.id) {
                 *x = m;
                 x.uncertain = false;
             }
             self.dm().sync_managers();
+            if grew && is_org {
+                self.after_org_change(ed.id);
+            }
         }
     }
 
@@ -848,39 +1150,53 @@ impl App {
             return;
         };
         let r = view.rect(node_rect(&n));
-        let size = (n.style.font_size * view.zoom).clamp(11.0, 32.0);
+        let size = (n.style.font_size * view.zoom).clamp(11.0, if n.org.is_some() { 16.0 } else { 32.0 }); // a position's form is long: keep it compact
         let mut commit = false;
         let mut cancel = false;
+        // a position block gets one multi-line field, with its label, for each field drawn in it
+        let fields = n.org.as_ref().map(org_visible);
+        let w = r.width().max(if fields.is_some() { 200.0 } else { 160.0 });
         let ed = self.editing.as_mut().unwrap();
         egui::Area::new(egui::Id::new("inline-edit")).fixed_pos(r.min).order(egui::Order::Foreground).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).inner_margin(4.0).show(ui, |ui| {
-                ui.set_max_width(r.width().max(160.0));
-                let out = ui.add(
-                    egui::TextEdit::multiline(&mut ed.text)
-                        .desired_width(r.width().max(160.0))
-                        .desired_rows(if n.org.is_some() { 3 } else { 2 })
-                        .font(FontId::proportional(size)),
-                );
-                if ed.first {
-                    out.request_focus();
-                    ed.first = false;
-                }
-                if n.org.is_some() {
-                    ui.label(
-                        egui::RichText::new(if crate::i18n::is_italian() { "Righe: ruolo / nome / reparto" } else { "Lines: role / name / department" })
-                            .small()
-                            .weak(),
-                    );
-                }
-                if ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.ctrl) {
-                    commit = true;
-                }
-                if out.lost_focus() {
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        cancel = true;
-                    } else {
-                        commit = true;
+                ui.set_max_width(w);
+                let first = ed.first;
+                let mut vals: Vec<String> = match &fields {
+                    Some(f) => {
+                        let mut v: Vec<String> = ed.text.split(FIELD_SEP).map(String::from).collect();
+                        v.resize(f.len(), String::new());
+                        v
                     }
+                    None => vec![ed.text.clone()],
+                };
+                let mut focused = false;
+                for (k, v) in vals.iter_mut().enumerate() {
+                    if let Some(f) = &fields {
+                        ui.label(egui::RichText::new(t(ORG_TEXTS[f[k]])).small().weak());
+                    }
+                    let fid = egui::Id::new(("inline-edit-field", ed.id, k));
+                    let out = ui.add(
+                        egui::TextEdit::multiline(v)
+                            .id(fid)
+                            .desired_width(w)
+                            .desired_rows(if fields.is_some() { 1 } else { 2 })
+                            .font(FontId::proportional(size)),
+                    );
+                    if first && k == 0 {
+                        out.request_focus();
+                    }
+                    focused |= ui.memory(|m| m.has_focus(fid)); // not `out.has_focus()`: that is false while the window is in the background
+                }
+                ed.text = vals.join(&FIELD_SEP.to_string());
+                ed.first = false;
+                if fields.is_some() {
+                    ui.label(egui::RichText::new(t("misc.edit_hint")).small().weak());
+                }
+                // Esc cancels; Ctrl+Enter, or the focus leaving every field (a click outside), confirms
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                } else if ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.ctrl) || (!focused && !first) {
+                    commit = true;
                 }
             });
         });
@@ -1005,14 +1321,7 @@ impl App {
                 ui.separator();
                 self.align_menu(ui);
             });
-            if ui.button(t("edit.copy_format")).clicked() {
-                self.format_clip = self.d().node(self.sel[0]).map(|n| n.style.clone());
-                ui.close_menu();
-            }
-            if self.format_clip.is_some() && ui.button(t("edit.paste_format")).clicked() {
-                self.paste_format();
-                ui.close_menu();
-            }
+            self.format_menu(ui);
             if ui.button(t("tools.save_shape")).clicked() {
                 self.dialog = Dialog::NameShape(String::new());
                 ui.close_menu();
@@ -1022,6 +1331,7 @@ impl App {
                 self.reverse_edges();
                 ui.close_menu();
             }
+            self.format_menu(ui);
             if ui.button(t("edit.delete")).clicked() {
                 self.delete_selection();
                 ui.close_menu();
@@ -1055,12 +1365,83 @@ impl App {
         }
     }
 
-    pub fn paste_format(&mut self) {
-        let Some(st) = self.format_clip.clone() else { return };
+    /// "Copy format" / "Paste format" items of the context menu, for blocks, texts, groups,
+    /// lanes and connectors alike.
+    fn format_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.button(t("edit.copy_format")).clicked() {
+            self.copy_format();
+            ui.close_menu();
+        }
+        if self.can_paste_format() && ui.button(t("edit.paste_format")).clicked() {
+            self.paste_formats();
+            ui.close_menu();
+        }
+    }
+
+    /// Remember the format of the selection: the first block's style and/or the first connector's look.
+    pub fn copy_format(&mut self) {
+        let style = self.sel.first().and_then(|i| self.d().node(*i)).map(|n| n.style.clone());
+        let edge = self.sel_edges.first().and_then(|i| self.d().edge(*i)).map(|e| EdgeFormat {
+            color: e.color,
+            width: e.width,
+            dash: e.dash,
+            start_arrow: e.start_arrow,
+            end_arrow: e.end_arrow,
+            routing: e.routing,
+        });
+        if style.is_none() && edge.is_none() {
+            return;
+        }
+        if style.is_some() {
+            self.format_clip = style;
+        }
+        if edge.is_some() {
+            self.edge_clip = edge;
+        }
+        self.set_status(t("edit.format_copied"));
+    }
+
+    /// A block format goes onto blocks, a connector format onto connectors.
+    pub fn can_paste_format(&self) -> bool {
+        (!self.sel.is_empty() && self.format_clip.is_some()) || (!self.sel_edges.is_empty() && self.edge_clip.is_some())
+    }
+
+    /// Paste whatever formats match the selection, as one undo step.
+    pub fn paste_formats(&mut self) {
+        if !self.can_paste_format() {
+            return;
+        }
         self.push_undo("");
+        self.apply_node_format();
+        self.apply_edge_format();
+    }
+
+    pub fn paste_format(&mut self) {
+        if self.format_clip.is_none() {
+            return;
+        }
+        self.push_undo("");
+        self.apply_node_format();
+    }
+
+    fn apply_node_format(&mut self) {
+        let Some(st) = self.format_clip.clone() else { return };
         let sel = self.sel.clone();
         for n in self.dm().nodes.iter_mut().filter(|n| sel.contains(&n.id)) {
             n.style = st.clone();
+        }
+    }
+
+    fn apply_edge_format(&mut self) {
+        let Some(f) = self.edge_clip.clone() else { return };
+        let se = self.sel_edges.clone();
+        for e in self.dm().edges.iter_mut().filter(|e| se.contains(&e.id)) {
+            e.color = f.color;
+            e.width = f.width;
+            e.dash = f.dash;
+            e.start_arrow = f.start_arrow;
+            e.end_arrow = f.end_arrow;
+            e.routing = f.routing;
         }
     }
 
@@ -1112,5 +1493,29 @@ impl App {
             crate::layout::same_size(self.dm(), &sel);
             ui.close_menu();
         }
+    }
+}
+
+/// Texts of a position block that can be typed in place, as translation keys for their labels, in the
+/// order the block draws them (the manager follows the reporting line, so it is not among them).
+const ORG_TEXTS: [&str; 8] = ["org.title", "org.name", "org.department", "org.area", "org.description", "org.responsibilities", "org.contact", "org.employment"];
+
+/// Joins the fields of a position in `TextEdit::text`: one multi-line text for each field shown.
+pub(crate) const FIELD_SEP: char = '\u{1f}';
+
+/// The fields of `o`, in the order of `ORG_TEXTS`.
+fn org_texts(o: &mut OrgData) -> [&mut String; 8] {
+    [&mut o.title, &mut o.name, &mut o.department, &mut o.area, &mut o.description, &mut o.responsibilities, &mut o.contact, &mut o.employment]
+}
+
+/// Which of `ORG_TEXTS` are written in the block (role and name when none is).
+fn org_visible(o: &OrgData) -> Vec<usize> {
+    let s = o.shown();
+    let on = [s.title, s.name, s.department, s.area, s.description, s.responsibilities, s.contact, s.employment];
+    let v: Vec<usize> = (0..on.len()).filter(|i| on[*i]).collect();
+    if v.is_empty() {
+        vec![0, 1]
+    } else {
+        v
     }
 }

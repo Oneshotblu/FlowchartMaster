@@ -34,8 +34,31 @@ pub enum Drag {
     Resize { id: Id, handle: usize, orig: [f32; 4], start: Pos2, pushed: bool, others: Vec<(Id, [f32; 4])> },
     Rubber { start: Pos2 },
     Connect { from: Id },
-    EdgeMid { id: Id, pushed: bool },
+    /// Middle segment of a connector; `start` = screen position of the press (small movements are ignored).
+    EdgeMid { id: Id, pushed: bool, start: Pos2 },
+    /// One end of a connector (`from_end` = the start end), dragged to another block.
+    EdgeEnd { id: Id, from_end: bool },
     Minimap,
+}
+
+/// What "Copy format" keeps of a connector.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgeFormat {
+    pub color: Rgba,
+    pub width: f32,
+    pub dash: Dash,
+    pub start_arrow: ArrowKind,
+    pub end_arrow: ArrowKind,
+    pub routing: Routing,
+}
+
+/// A highlighted recurring distance: a dimension line from `from` to `to` along one axis, at `at` on the other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DistMark {
+    pub horiz: bool,
+    pub from: f32,
+    pub to: f32,
+    pub at: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,7 +98,8 @@ pub enum Dialog {
     Settings,
     About,
     Shortcuts,
-    Recovery(Box<Project>),
+    /// Documents of a session that did not end normally (one per tab).
+    Recovery(Vec<Project>),
     ConfirmDiscard(PendingAction),
     Message(String, String),
     Rename(usize, String),
@@ -95,8 +119,45 @@ pub enum PendingAction {
     Open,
     OpenPath(PathBuf),
     Template(String),
+    /// Leave the program: asks about every modified document, one after the other.
     Quit,
+    /// Close a document tab (by its unique number); asks first when it is modified.
+    CloseDoc(u64),
 }
+
+/// What belongs to one open document. The active one lives in the fields of `App`
+/// (so the editing code stays as it is); the others are parked here.
+#[derive(Default)]
+pub struct DocState {
+    pub project: Project,
+    pub path: Option<PathBuf>,
+    pub cur: usize,
+    pub views: HashMap<Id, ViewState>,
+    pub sel: Vec<Id>,
+    pub sel_edges: Vec<Id>,
+    pub undo: Vec<(Vec<Diagram>, usize)>,
+    pub redo: Vec<(Vec<Diagram>, usize)>,
+    pub last_undo: (f64, String),
+    pub dirty: bool,
+    pub autosave_dirty: bool,
+}
+
+/// One tab of the document bar. `state` is empty for the active tab (its content is in `App`).
+pub struct Doc {
+    pub uid: u64,
+    pub state: DocState,
+}
+
+/// The green "saved" box shown over the canvas for a few seconds.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub title: String,
+    pub detail: String,
+    pub time: f64,
+}
+
+/// How long a save confirmation stays on screen, in seconds.
+pub const NOTICE_SECS: f64 = 4.0;
 
 #[derive(Default, Clone, Debug)]
 pub struct Hud {
@@ -108,7 +169,10 @@ pub struct Hud {
     pub minimap: bool,
     pub status: bool,
     pub zoom: bool,
+    /// The pages bar (the diagrams inside the file).
     pub tabs: bool,
+    /// The document tabs bar.
+    pub doc_tabs: bool,
     /// The red update button was drawn this frame (only when an update exists).
     pub update_button: bool,
 }
@@ -128,6 +192,7 @@ pub struct App {
     pub last_autosave: f64,
     pub clipboard: Option<(Vec<Node>, Vec<Edge>)>,
     pub format_clip: Option<Style>,
+    pub edge_clip: Option<EdgeFormat>,
     pub settings: Settings,
     pub textures: HashMap<String, (TextureHandle, f32, f32)>,
     pub tool: Tool,
@@ -136,6 +201,8 @@ pub struct App {
     pub free_pts: Vec<Pos2>,
     pub lib_drag: Option<LibItem>,
     pub guides: Vec<(bool, f32)>,
+    /// Recurring distances highlighted while a block is dragged.
+    pub dist_marks: Vec<DistMark>,
     pub hover_parent: Option<Id>,
     pub dialog: Dialog,
     pub wizard: Option<crate::wizard::Wizard>,
@@ -161,6 +228,22 @@ pub struct App {
     pub update_rx: Option<std::sync::mpsc::Receiver<Option<crate::update::Found>>>,
     /// Releases on GitHub: checked in the background, drives the red update button.
     pub online: crate::update::Shared,
+    /// Open documents, in tab order. The slot `active` is empty: that document is in the fields above.
+    pub docs: Vec<Doc>,
+    pub active: usize,
+    pub next_uid: u64,
+    /// Documents the person chose to discard while leaving the program (so they are not asked again).
+    pub quit_skip: Vec<u64>,
+    /// Closing is held back a moment so the last "saved" box can be seen.
+    pub quit_at: Option<f64>,
+    pub notice: Option<Notice>,
+    /// Scroll the document bar to the active tab on the next frame.
+    pub tab_scroll: bool,
+    /// Where the document tabs and the page tabs were drawn this frame (for the self-test's pointer drag).
+    pub doc_rects: Vec<Rect>,
+    pub page_rects: Vec<Rect>,
+    /// Files handed over by a second start of the program.
+    pub open_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
 }
 
 /// Marks Windows-clipboard text that carries copied shapes.
@@ -170,8 +253,39 @@ pub fn labels() -> Labels {
     Labels { vacant: t("org.vacant_label").into(), temporary: t("org.temp_label").into() }
 }
 
+/// Local time of day "HH:MM:SS" (the saved-box shows the person's clock, not UTC).
+pub fn local_time() -> String {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct SystemTime {
+            fields: [u16; 8], // year, month, day of week, day, hour, minute, second, milliseconds
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLocalTime(t: *mut SystemTime);
+        }
+        let mut t = SystemTime { fields: [0; 8] };
+        unsafe { GetLocalTime(&mut t) };
+        return format!("{:02}:{:02}:{:02}", t.fields[4], t.fields[5], t.fields[6]);
+    }
+    #[cfg(not(windows))]
+    {
+        crate::util::now_string().split(' ').nth(1).unwrap_or("").to_string()
+    }
+}
+
+/// The empty project a new tab starts with.
+pub fn blank_project() -> Project {
+    let it = crate::i18n::is_italian();
+    let mut p = Project::default();
+    p.meta.name = if it { "Nuovo progetto".into() } else { "New project".into() };
+    p.diagrams = vec![Diagram::new(if it { "Diagramma 1" } else { "Diagram 1" }, DiagramKind::Generic)];
+    p
+}
+
 impl App {
-    pub fn new(cc: &eframe::CreationContext, mode: Mode, open: Option<PathBuf>) -> App {
+    pub fn new(cc: &eframe::CreationContext, mode: Mode, open: Vec<PathBuf>) -> App {
         crate::fonts::install(&cc.egui_ctx);
         let mut settings = Settings::load();
         if mode != Mode::Normal {
@@ -197,6 +311,7 @@ impl App {
             last_autosave: 0.0,
             clipboard: None,
             format_clip: None,
+            edge_clip: None,
             settings,
             textures: HashMap::new(),
             tool: Tool::Select,
@@ -205,6 +320,7 @@ impl App {
             free_pts: Vec::new(),
             lib_drag: None,
             guides: Vec::new(),
+            dist_marks: Vec::new(),
             hover_parent: None,
             dialog: Dialog::None,
             wizard: None,
@@ -225,7 +341,24 @@ impl App {
             welcome_look: None,
             update_rx: None,
             online: std::sync::Arc::new(std::sync::Mutex::new(crate::update::UpdateState::NotChecked)),
+            docs: vec![Doc { uid: 1, state: DocState::default() }],
+            active: 0,
+            // unique across sessions, so a recovery copy never clashes with an older one
+            next_uid: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(1),
+            quit_skip: Vec::new(),
+            quit_at: None,
+            notice: None,
+            tab_scroll: false,
+            doc_rects: Vec::new(),
+            page_rects: Vec::new(),
+            open_rx: None,
         };
+        app.docs[0].uid = app.next_uid;
+        if mode == Mode::Normal {
+            app.open_rx = Some(crate::single::watch(cc.egui_ctx.clone()));
+        }
+        // the untouched sample is replaced by the first file opened
+        app.welcome_look = Some((false, app.project.diagrams.clone()));
         if mode == Mode::Normal && app.settings.update_check && app.settings.update_online {
             crate::update::spawn_check(app.settings.update_repo.clone(), app.online.clone(), cc.egui_ctx.clone());
         }
@@ -257,22 +390,35 @@ impl App {
             }
         }
         if mode == Mode::Normal {
-            let rec = Recovery::new();
-            if let Some(p) = rec.start() {
-                app.dialog = Dialog::Recovery(Box::new(p));
+            let mut rec = Recovery::new();
+            let lost = rec.start();
+            if !lost.is_empty() {
+                app.dialog = Dialog::Recovery(lost);
             }
             app.recovery = Some(rec);
         }
         if let Mode::SelfTest(_) = &mode {
             app.selftest = Some(crate::selftest::SelfTest::new());
         }
-        if let Some(p) = open {
-            app.open_path(&p);
+        for p in &open {
+            app.open_path(p);
         }
         if let (Mode::Screenshot(_), Some(l)) = (&mode, std::env::var_os("ORGANIGRAM_LANG")) {
             app.settings.italian = l == "it";
             crate::i18n::set_italian(app.settings.italian);
             app.project = crate::samples::welcome_project();
+        }
+        if let (Mode::Screenshot(_), Some(_)) = (&mode, std::env::var_os("ORGANIGRAM_SHOT_TABS")) {
+            // diagnostic: a few open documents, one of them modified
+            app.welcome_look = None;
+            for (i, k) in ["flow_process", "org_corporate"].iter().enumerate() {
+                let d = crate::samples::build(k);
+                let mut p = Project::default();
+                p.meta.name = d.name.clone();
+                p.diagrams = vec![d];
+                app.open_doc(p, None, i == 1);
+            }
+            app.switch_doc(0);
         }
         if app.path.is_none() {
             app.welcome_look = Some((false, app.project.diagrams.clone()));
@@ -677,6 +823,8 @@ impl App {
     }
 
     // ------------------------------------------------------------ editing commands
+    /// Delete the selected blocks and connectors, and nothing else: the connectors of a
+    /// deleted block go with it, but the other blocks are neither reconnected nor moved.
     pub fn delete_selection(&mut self) {
         let d = self.d();
         let ids: Vec<Id> = self.sel.iter().copied().filter(|i| d.node(*i).map(|n| !n.locked).unwrap_or(false)).collect();
@@ -685,34 +833,12 @@ impl App {
             return;
         }
         self.push_undo("");
-        // org positions: subordinates move up to the deleted position's manager
-        let mut anchor = None;
-        let col = self.edge_color();
-        for id in &ids {
-            let d = self.d();
-            if d.node(*id).map(|n| n.org.is_some()).unwrap_or(false) {
-                let parent = d.parent_of(*id).filter(|p| !ids.contains(p));
-                let kids = d.children_of(*id);
-                if let Some(p) = parent {
-                    anchor = Some(p);
-                    for k in kids {
-                        if !ids.contains(&k) {
-                            self.dm().add_edge(Edge { from: p, to: k, kind: EdgeKind::Hierarchy, end_arrow: ArrowKind::None, color: col, ..Default::default() });
-                        }
-                    }
-                }
-            }
-        }
         let d = self.dm();
         d.edges.retain(|e| !eids.contains(&e.id));
         d.remove_nodes(&ids);
+        d.sync_managers();
         self.sel.clear();
         self.sel_edges.clear();
-        if let Some(a) = anchor {
-            self.after_org_change(a);
-        } else {
-            self.dm().sync_managers();
-        }
     }
 
     /// Copy the selection: blocks, the blocks inside selected containers, and
@@ -931,6 +1057,70 @@ impl App {
         Some(id)
     }
 
+    /// Apply an edit made in the connector panel (`first` = the connector before, `e` = after)
+    /// to every selected connector, as one undo step.
+    pub fn apply_edge_edit(&mut self, first: &Edge, mut e: Edge) {
+        if e == *first {
+            return;
+        }
+        if e.kind != first.kind {
+            if e.kind == EdgeKind::Functional {
+                e.dash = Dash::Dashed;
+            } else if first.kind == EdgeKind::Functional {
+                e.dash = Dash::Solid;
+            }
+        }
+        self.push_undo(&format!("edge{}", first.id));
+        let ids = self.sel_edges.clone();
+        let d = self.dm();
+        for m in d.edges.iter_mut().filter(|m| ids.contains(&m.id)) {
+            if m.id == first.id {
+                *m = e.clone();
+            } else {
+                macro_rules! f {
+                    ($($x:ident),*) => { $( if first.$x != e.$x { m.$x = e.$x.clone(); } )* };
+                }
+                f!(routing, color, width, dash, start_arrow, end_arrow, kind, locked, from_side, to_side, mid);
+            }
+        }
+        d.sync_managers();
+    }
+
+    /// Move one end of a connector onto another block (`from_end` = the start end).
+    /// Returns false, changing nothing, when the connector is locked, the target is one of its
+    /// own ends, or a reporting line would become a cycle.
+    pub fn reconnect_edge(&mut self, id: Id, from_end: bool, target: Id) -> bool {
+        let Some(e) = self.d().edge(id).cloned() else { return false };
+        let (own, other) = if from_end { (e.from, e.to) } else { (e.to, e.from) };
+        if e.locked || target == own || target == other || self.d().node(target).is_none() {
+            return false;
+        }
+        let (nf, nt) = if from_end { (target, e.to) } else { (e.from, target) };
+        if e.kind == EdgeKind::Hierarchy {
+            let mut tmp = self.d().clone();
+            tmp.edges.retain(|x| x.id != id);
+            if tmp.descendants(nt).contains(&nf) {
+                self.set_status(if crate::i18n::is_italian() { "Impossibile: creerebbe un ciclo" } else { "Not possible: it would create a reporting cycle" });
+                return false;
+            }
+        }
+        self.push_undo("");
+        if let Some(m) = self.dm().edge_mut(id) {
+            m.from = nf;
+            m.to = nt;
+            if from_end {
+                m.from_side = Side::Auto;
+            } else {
+                m.to_side = Side::Auto;
+            }
+        }
+        self.dm().sync_managers();
+        if e.kind == EdgeKind::Hierarchy {
+            self.after_org_change(nt);
+        }
+        true
+    }
+
     pub fn apply_layout(&mut self) {
         self.push_undo("");
         crate::layout::apply_layout(self.dm());
@@ -1004,21 +1194,224 @@ impl App {
         format!("{}{} – {}", if self.dirty { "● " } else { "" }, name, crate::update::APP_NAME)
     }
 
-    pub fn request(&mut self, a: PendingAction) {
-        if self.dirty && !matches!(self.mode, Mode::SelfTest(_)) {
-            self.dialog = Dialog::ConfirmDiscard(a);
+    // ------------------------------------------------------------ documents (tabs)
+    /// The first modified document (the active one counts) that was not already given up.
+    fn next_dirty_doc(&self) -> Option<usize> {
+        (0..self.docs.len()).find(|&i| self.doc_dirty(i) && !self.quit_skip.contains(&self.docs[i].uid))
+    }
+
+    pub fn any_dirty(&self) -> bool {
+        (0..self.docs.len()).any(|i| self.doc_dirty(i))
+    }
+
+    pub fn doc_dirty(&self, i: usize) -> bool {
+        if i == self.active {
+            self.dirty
         } else {
-            self.perform(a);
+            self.docs[i].state.dirty
+        }
+    }
+
+    pub fn doc_path(&self, i: usize) -> Option<&PathBuf> {
+        if i == self.active {
+            self.path.as_ref()
+        } else {
+            self.docs[i].state.path.as_ref()
+        }
+    }
+
+    /// Tab label: the file name, or the project name while it has no file yet.
+    pub fn doc_name(&self, i: usize) -> String {
+        let meta = if i == self.active { &self.project.meta.name } else { &self.docs[i].state.project.meta.name };
+        self.doc_path(i).and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| meta.clone())
+    }
+
+    /// Persist settings (never from the automated check runs).
+    pub fn save_settings(&self) {
+        if self.mode == Mode::Normal {
+            self.settings.save();
+        }
+    }
+
+    /// Move the active document out of the `App` fields (leaving them empty).
+    fn take_live(&mut self) -> DocState {
+        DocState {
+            project: std::mem::take(&mut self.project),
+            path: self.path.take(),
+            cur: std::mem::take(&mut self.cur),
+            views: std::mem::take(&mut self.views),
+            sel: std::mem::take(&mut self.sel),
+            sel_edges: std::mem::take(&mut self.sel_edges),
+            undo: std::mem::take(&mut self.undo),
+            redo: std::mem::take(&mut self.redo),
+            last_undo: std::mem::take(&mut self.last_undo),
+            dirty: std::mem::take(&mut self.dirty),
+            autosave_dirty: std::mem::take(&mut self.autosave_dirty),
+        }
+    }
+
+    fn put_live(&mut self, s: DocState) {
+        self.project = s.project;
+        self.path = s.path;
+        self.cur = s.cur;
+        self.views = s.views;
+        self.sel = s.sel;
+        self.sel_edges = s.sel_edges;
+        self.undo = s.undo;
+        self.redo = s.redo;
+        self.last_undo = s.last_undo;
+        self.dirty = s.dirty;
+        self.autosave_dirty = s.autosave_dirty;
+    }
+
+    /// Whatever belonged to the previous tab must not leak into the new one.
+    fn after_doc_change(&mut self) {
+        self.editing = None;
+        self.drag = Drag::None;
+        self.free_pts.clear();
+        self.guides.clear();
+        self.dist_marks.clear();
+        self.hover_parent = None;
+        self.textures.clear(); // picture ids ("img1"…) are per project
+        self.welcome_look = None;
+        self.tab_scroll = true;
+    }
+
+    pub fn switch_doc(&mut self, i: usize) {
+        if i >= self.docs.len() || i == self.active {
+            return;
+        }
+        let live = self.take_live();
+        self.docs[self.active].state = live;
+        let next = std::mem::take(&mut self.docs[i].state);
+        self.put_live(next);
+        self.active = i;
+        self.after_doc_change();
+    }
+
+    /// The active tab is an unnamed, empty, untouched project (or the untouched start-up sample):
+    /// a new document takes its place instead of opening a tab next to it.
+    pub fn active_replaceable(&self) -> bool {
+        self.path.is_none()
+            && !self.dirty
+            && self.undo.is_empty()
+            && self.redo.is_empty()
+            && self.project.history.is_empty()
+            && (self.welcome_look.is_some() || self.project.diagrams.iter().all(|d| d.nodes.is_empty()))
+    }
+
+    /// Show `p` in a new tab (it replaces the active tab when that one is replaceable) and make it active.
+    pub fn open_doc(&mut self, p: Project, path: Option<PathBuf>, dirty: bool) {
+        if !self.active_replaceable() {
+            let live = self.take_live();
+            self.docs[self.active].state = live;
+            self.next_uid += 1;
+            self.docs.push(Doc { uid: self.next_uid, state: DocState::default() });
+            self.active = self.docs.len() - 1;
+        }
+        self.load_project(p, path);
+        self.dirty = dirty;
+        self.autosave_dirty = dirty;
+        self.after_doc_change();
+    }
+
+    /// Close tab `i` without asking. The last tab is replaced by a new empty project.
+    pub fn close_doc(&mut self, i: usize) {
+        if i >= self.docs.len() {
+            return;
+        }
+        if let Some(r) = &self.recovery {
+            r.forget(self.docs[i].uid);
+        }
+        if self.docs.len() == 1 {
+            self.load_project(blank_project(), None);
+            self.after_doc_change();
+            return;
+        }
+        if i == self.active {
+            self.docs.remove(i);
+            let j = i.min(self.docs.len() - 1); // the tab that slid into this place, else the last
+            let next = std::mem::take(&mut self.docs[j].state);
+            self.put_live(next);
+            self.active = j;
+            self.after_doc_change();
+        } else {
+            self.docs.remove(i);
+            if i < self.active {
+                self.active -= 1;
+            }
+        }
+    }
+
+    /// Drag a document tab from place `from` to place `to` (the tab keeps being the active one if it was).
+    pub fn move_doc(&mut self, from: usize, to: usize) {
+        if from >= self.docs.len() || to >= self.docs.len() || from == to {
+            return;
+        }
+        let d = self.docs.remove(from);
+        self.docs.insert(to, d);
+        let a = self.active;
+        self.active = if a == from {
+            to
+        } else {
+            let r = if a > from { a - 1 } else { a }; // place after the removal
+            if to <= r {
+                r + 1
+            } else {
+                r
+            }
+        };
+    }
+
+    /// Drag a page (diagram) from place `from` to place `to`; one undo step.
+    pub fn move_page(&mut self, from: usize, to: usize) {
+        let n = self.project.diagrams.len();
+        if from >= n || to >= n || from == to {
+            return;
+        }
+        self.push_undo("");
+        let cur_id = self.d().id;
+        let d = self.project.diagrams.remove(from);
+        self.project.diagrams.insert(to, d);
+        self.cur = self.project.diagrams.iter().position(|d| d.id == cur_id).unwrap_or(0);
+    }
+
+    /// Tab of the document already showing this file, if any.
+    pub fn find_doc(&self, p: &std::path::Path) -> Option<usize> {
+        let canon = |x: &std::path::Path| std::fs::canonicalize(x).unwrap_or_else(|_| x.to_path_buf());
+        let want = canon(p);
+        (0..self.docs.len()).find(|&i| self.doc_path(i).map(|q| q == p || canon(q) == want).unwrap_or(false))
+    }
+
+    pub fn request(&mut self, a: PendingAction) {
+        match a {
+            PendingAction::Quit => match self.next_dirty_doc() {
+                Some(i) => {
+                    self.switch_doc(i);
+                    self.dialog = Dialog::ConfirmDiscard(PendingAction::Quit);
+                }
+                None => self.perform(PendingAction::Quit),
+            },
+            PendingAction::CloseDoc(uid) => match self.docs.iter().position(|d| d.uid == uid) {
+                Some(i) if self.doc_dirty(i) => {
+                    self.switch_doc(i);
+                    self.dialog = Dialog::ConfirmDiscard(a);
+                }
+                Some(i) => self.close_doc(i),
+                None => {}
+            },
+            // every other action opens a new tab: nothing is lost, nothing to ask
+            other => self.perform(other),
         }
     }
 
     pub fn perform(&mut self, a: PendingAction) {
         match a {
-            PendingAction::New => {
-                let mut p = Project::default();
-                p.meta.name = if crate::i18n::is_italian() { "Nuovo progetto".into() } else { "New project".into() };
-                p.diagrams = vec![Diagram::new(if crate::i18n::is_italian() { "Diagramma 1" } else { "Diagram 1" }, DiagramKind::Generic)];
-                self.load_project(p, None);
+            PendingAction::New => self.open_doc(blank_project(), None, false),
+            PendingAction::CloseDoc(uid) => {
+                if let Some(i) = self.docs.iter().position(|d| d.uid == uid) {
+                    self.close_doc(i);
+                }
             }
             PendingAction::Open => {
                 if let Some(p) = rfd::FileDialog::new()
@@ -1035,12 +1428,31 @@ impl App {
                 let d = crate::samples::build(&k);
                 p.meta.name = d.name.clone();
                 p.diagrams = vec![d];
-                self.load_project(p, None);
+                self.open_doc(p, None, false);
             }
             PendingAction::Quit => {
-                self.allow_close = true;
+                // a "saved" box is still fresh: leave it on screen a moment before the window goes
+                self.quit_at = match &self.notice {
+                    Some(n) if self.mode == Mode::Normal && self.now - n.time < 1.0 => Some(n.time + 1.6),
+                    _ => None,
+                };
+                self.allow_close = self.quit_at.is_none();
             }
         }
+    }
+
+    /// Continue what a "save / discard / cancel" question was about, now that this document is settled.
+    pub fn after_confirm(&mut self, a: PendingAction) {
+        match a {
+            PendingAction::Quit => self.request(PendingAction::Quit),
+            PendingAction::CloseDoc(uid) => self.request(PendingAction::CloseDoc(uid)),
+            other => self.perform(other),
+        }
+    }
+
+    /// Whatever a call put in `self.dialog` (the dialog code assigns its own result afterwards).
+    pub fn take_dialog(&mut self) -> Dialog {
+        std::mem::replace(&mut self.dialog, Dialog::None)
     }
 
     pub fn load_project(&mut self, p: Project, path: Option<PathBuf>) {
@@ -1066,12 +1478,21 @@ impl App {
         self.sel_edges.clear();
         self.undo.clear();
         self.redo.clear();
+        self.last_undo = (0.0, String::new());
         self.textures.clear();
         self.dirty = false;
+        self.autosave_dirty = false;
         self.editing = None;
+        self.welcome_look = None;
     }
 
     pub fn open_path(&mut self, p: &std::path::Path) {
+        // a file that is already open: just go to its tab
+        if let Some(i) = self.find_doc(p) {
+            self.switch_doc(i);
+            self.set_status(format!("{} {}", if crate::i18n::is_italian() { "Già aperto" } else { "Already open" }, p.display()));
+            return;
+        }
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let res: Result<Option<Project>, String> = match ext.as_str() {
             "svg" => match std::fs::read_to_string(p) {
@@ -1120,13 +1541,11 @@ impl App {
         match res {
             Ok(Some(pr)) => {
                 let keep_path = ext == "orgm";
-                self.load_project(pr, if keep_path { Some(p.to_path_buf()) } else { None });
+                // imports have no file of their own yet: they open as modified
+                self.open_doc(pr, if keep_path { Some(p.to_path_buf()) } else { None }, !keep_path);
                 if keep_path {
                     self.settings.add_recent(p);
-                    self.settings.save();
-                }
-                if !keep_path {
-                    self.dirty = true;
+                    self.save_settings();
                 }
                 self.set_status(format!("{} {}", if crate::i18n::is_italian() { "Aperto" } else { "Opened" }, p.display()));
             }
@@ -1145,33 +1564,40 @@ impl App {
         } else {
             self.path.clone().unwrap()
         };
-        self.save_to(&path, true)
+        self.save_to(&path)
     }
 
-    pub fn save_to(&mut self, path: &std::path::Path, adopt: bool) -> bool {
+    /// The green "saved" box: `title` over the file name and the time.
+    pub fn notify_saved(&mut self, title: &str, path: &std::path::Path) {
+        let name = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string());
+        self.notice = Some(Notice { title: title.to_string(), detail: format!("{} · {}", name, local_time()), time: self.now });
+    }
+
+    /// Is the "saved" box still to be shown at time `now`? (4 seconds.)
+    pub fn notice_visible(&self, now: f64) -> bool {
+        self.notice.as_ref().map(|n| now - n.time < NOTICE_SECS).unwrap_or(false)
+    }
+
+    pub fn save_to(&mut self, path: &std::path::Path) -> bool {
         self.project.meta.modified = crate::util::now_string();
         match self.project.save(path) {
             Ok(()) => {
-                if adopt {
-                    self.path = Some(path.to_path_buf());
-                    self.dirty = false;
-                    self.settings.add_recent(path);
-                    self.settings.save();
+                self.path = Some(path.to_path_buf());
+                self.dirty = false;
+                self.autosave_dirty = false;
+                if let Some(r) = &self.recovery {
+                    r.forget(self.docs[self.active].uid);
                 }
+                self.settings.add_recent(path);
+                self.save_settings();
                 self.set_status(format!("{} {}", t("misc.saved"), path.display()));
+                self.notify_saved(t("misc.saved"), path);
                 true
             }
             Err(e) => {
                 self.message(t("misc.error"), e);
                 false
             }
-        }
-    }
-
-    pub fn save_copy(&mut self) {
-        let name = format!("{} - copy.orgm", sanitize(&self.project.meta.name));
-        if let Some(p) = rfd::FileDialog::new().add_filter("Flowchart Master project", &["orgm"]).set_file_name(name).save_file() {
-            self.save_to(&p, false);
         }
     }
 
@@ -1185,7 +1611,7 @@ impl App {
     }
 
     pub fn tick_autosave(&mut self) {
-        if self.mode != Mode::Normal || !self.autosave_dirty {
+        if self.mode != Mode::Normal || !(self.autosave_dirty || self.docs.iter().any(|d| d.state.autosave_dirty)) {
             return;
         }
         let every = self.settings.autosave_secs.max(10) as f64;
@@ -1193,19 +1619,29 @@ impl App {
             return;
         }
         self.last_autosave = self.now;
-        self.autosave_dirty = false;
-        if let Some(r) = &self.recovery {
-            r.autosave(&self.project);
-        }
-        if self.settings.autosave_file && self.dirty {
-            if let Some(p) = self.path.clone() {
-                self.project.meta.modified = crate::util::now_string();
-                if self.project.save(&p).is_ok() {
-                    self.dirty = false;
-                }
+        self.autosave_all();
+    }
+
+    /// Autosave every modified document (each tab): a recovery copy, and the file itself when
+    /// the setting allows. The file saves show the "Salvataggio automatico" box.
+    pub fn autosave_all(&mut self) {
+        let to_file = self.settings.autosave_file;
+        let active = self.active;
+        let rec = &self.recovery;
+        let mut saved: Vec<PathBuf> = Vec::new();
+        let live_uid = self.docs[active].uid;
+        saved.extend(autosave_one(rec, live_uid, &mut self.project, &self.path, &mut self.dirty, &mut self.autosave_dirty, to_file));
+        for (i, d) in self.docs.iter_mut().enumerate() {
+            if i != active {
+                let s = &mut d.state;
+                saved.extend(autosave_one(rec, d.uid, &mut s.project, &s.path, &mut s.dirty, &mut s.autosave_dirty, to_file));
             }
         }
         self.set_status(format!("{} {}", t("misc.autosaved"), crate::util::now_string()));
+        if let Some(p) = saved.first() {
+            let p = p.clone();
+            self.notify_saved(t("misc.autosaved"), &p);
+        }
     }
 
     pub fn add_diagram(&mut self, d: Diagram) {
@@ -1234,6 +1670,33 @@ impl App {
             Some(self.sel.iter().copied().collect())
         }
     }
+}
+
+/// Autosave one document if it changed since the last time. Returns the file it was saved to.
+fn autosave_one(rec: &Option<Recovery>, uid: u64, project: &mut Project, path: &Option<PathBuf>, dirty: &mut bool, auto: &mut bool, to_file: bool) -> Option<PathBuf> {
+    if !*auto {
+        return None;
+    }
+    *auto = false;
+    if let Some(r) = rec {
+        r.autosave(uid, project);
+    }
+    let mut saved = None;
+    if to_file && *dirty {
+        if let Some(p) = path {
+            project.meta.modified = crate::util::now_string();
+            if project.save(p).is_ok() {
+                *dirty = false;
+                saved = Some(p.clone());
+            }
+        }
+    }
+    if !*dirty {
+        if let Some(r) = rec {
+            r.forget(uid); // saved on its file: nothing to recover
+        }
+    }
+    saved
 }
 
 pub fn sanitize(s: &str) -> String {

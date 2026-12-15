@@ -204,18 +204,23 @@ impl<'a> Builder<'a> {
             self.ops.push_str("f\n");
         }
         self.alpha(op);
-        if let Some(b) = g.band {
+        if let Some(bp) = band_poly(&g) {
+            // the block's own outline cut at the band's lower edge: it follows the rounded corners
             let col = if n.shape == ShapeKind::OrgCard { st.border } else { crate::util::darker(st.fill, 0.12) };
-            let _ = writeln!(self.ops, "{} rg {:.2} {:.2} {:.2} {:.2} re f", rgb(col), b.left(), b.top(), b.width(), b.height());
+            let _ = write!(self.ops, "{} rg ", rgb(col));
+            self.path(&bp, true);
+            self.ops.push_str("f\n");
         }
         if st.border_width > 0.0 && g.outline.len() >= 2 {
-            let _ = writeln!(self.ops, "{} RG {:.2} w 1 j", rgb(st.border), st.border_width);
+            // miter joins: the corners of squared blocks stay sharp
+            let _ = writeln!(self.ops, "{} RG {:.2} w 0 j", rgb(st.border), st.border_width);
             let outline = g.outline.clone();
             self.styled(&outline, true, st.border_width, st.border_dash);
             for dl in &g.deco {
                 self.path(dl, false);
                 self.ops.push_str("S\n");
             }
+            self.ops.push_str("1 j\n");
         }
         let content = layout_node(n, self.cx.measure, self.cx.labels);
         if let Some(pr) = content.photo {
@@ -242,10 +247,11 @@ impl<'a> Builder<'a> {
             // keep the layout's width: centre/right alignment recomputed with PDF font metrics
             let tz = (l.width / pw * 100.0).clamp(60.0, 100.0);
             let real_w = pw * tz / 100.0;
-            let x = match st.h_align {
-                HAlign::Left => l.pos.x,
-                HAlign::Center => l.pos.x + (l.width - real_w) * 0.5,
-                HAlign::Right => l.pos.x + l.width - real_w,
+            // placed from the alignment anchor with the width the PDF font really gives
+            let x = match l.align {
+                HAlign::Left => l.anchor_x,
+                HAlign::Center => l.anchor_x - real_w * 0.5,
+                HAlign::Right => l.anchor_x - real_w,
             };
             let _ = writeln!(
                 self.ops,

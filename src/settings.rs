@@ -20,6 +20,9 @@ pub struct Settings {
     pub custom_shapes: Vec<CustomShape>,
     pub style_templates: Vec<(String, Style)>,
     pub palette: Vec<Rgba>,
+    /// Colours typed by hand as hex codes, newest first (at most 12), offered in every colour row.
+    #[serde(default)]
+    pub custom_colors: Vec<Rgba>,
     pub autosave_secs: u32,
     pub autosave_file: bool,
     pub ocr_engine: String,
@@ -71,6 +74,7 @@ impl Default for Settings {
             custom_shapes: Vec::new(),
             style_templates: Vec::new(),
             palette: Vec::new(),
+            custom_colors: Vec::new(),
             autosave_secs: 60,
             autosave_file: true,
             ocr_engine: "auto".into(),
@@ -116,37 +120,70 @@ impl Settings {
     }
 }
 
+/// Crash recovery: one autosave file per open document (`autosave-<uid>.orgm`).
 pub struct Recovery {
     pub dir: PathBuf,
+    /// Autosave files left by a session that did not end normally (until the person decides).
+    old: Vec<PathBuf>,
 }
 
 impl Recovery {
     pub fn new() -> Recovery {
         let dir = crate::util::data_dir().join("recovery");
         let _ = std::fs::create_dir_all(&dir);
-        Recovery { dir }
+        Recovery { dir, old: Vec::new() }
+    }
+    /// Recovery in a folder of the caller's choice (the self-test uses a scratch one).
+    pub fn in_dir(dir: PathBuf) -> Recovery {
+        let _ = std::fs::create_dir_all(&dir);
+        Recovery { dir, old: Vec::new() }
     }
     fn lock(&self) -> PathBuf {
         self.dir.join("session.lock")
     }
-    pub fn file(&self) -> PathBuf {
-        self.dir.join("autosave.orgm")
+    pub fn file(&self, uid: u64) -> PathBuf {
+        self.dir.join(format!("autosave-{}.orgm", uid))
     }
-    /// Returns a recoverable project if the previous session did not end normally.
-    pub fn start(&self) -> Option<Project> {
+    /// Every autosave file in the folder (also the single file of older versions).
+    fn files(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(&self.dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.file_name().map(|n| n.to_string_lossy()).map(|n| n.starts_with("autosave") && n.ends_with(".orgm")).unwrap_or(false))
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort();
+        v
+    }
+    /// Returns the recoverable projects (one per document) if the previous session did not end normally.
+    pub fn start(&mut self) -> Vec<Project> {
         let crashed = self.lock().exists();
         let _ = std::fs::write(self.lock(), std::process::id().to_string());
-        if crashed {
-            Project::load(&self.file()).ok()
-        } else {
-            None
+        if !crashed {
+            return Vec::new();
+        }
+        self.old = self.files();
+        self.old.iter().filter_map(|f| Project::load(f).ok()).collect()
+    }
+    /// The person has decided about the recovered documents: their old files can go.
+    pub fn drop_old(&mut self) {
+        for f in self.old.drain(..) {
+            let _ = std::fs::remove_file(f);
         }
     }
-    pub fn autosave(&self, p: &Project) -> bool {
-        p.save(&self.file()).is_ok()
+    pub fn autosave(&self, uid: u64, p: &Project) -> bool {
+        p.save(&self.file(uid)).is_ok()
+    }
+    /// A document was saved or closed: its recovery copy is no longer needed.
+    pub fn forget(&self, uid: u64) {
+        let _ = std::fs::remove_file(self.file(uid));
     }
     pub fn clean_exit(&self) {
         let _ = std::fs::remove_file(self.lock());
-        let _ = std::fs::remove_file(self.file());
+        for f in self.files() {
+            let _ = std::fs::remove_file(f);
+        }
     }
 }

@@ -57,11 +57,13 @@ fn styled_path(out: &mut String, pts: &[Pos2], closed: bool, col: &str, opacity:
     let da = dash_array(dash, w).map(|d| format!(" stroke-dasharray=\"{}\"", d)).unwrap_or_default();
     let _ = write!(
         out,
-        "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-opacity=\"{:.3}\" stroke-width=\"{:.2}\" stroke-linejoin=\"round\"{}/>",
+        "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-opacity=\"{:.3}\" stroke-width=\"{:.2}\" stroke-linejoin=\"{}\"{}/>",
         path_d(pts, closed),
         col,
         opacity,
         w,
+        // closed outlines keep their corners sharp (squared themes); open lines are rounded
+        if closed { "miter" } else { "round" },
         da
     );
 }
@@ -137,21 +139,10 @@ pub fn node_svg(out: &mut String, n: &Node, cx: &ExportCtx, clip_id: &mut usize)
         }
         let _ = write!(out, "<path d=\"{}\" fill=\"{}\" fill-opacity=\"{:.3}\" stroke=\"none\"/>", d, hex(st.fill), st.fill[3] as f32 / 255.0 * op);
     }
-    if let Some(b) = g.band {
+    if let Some(bp) = band_poly(&g) {
+        // the block's own outline cut at the band's lower edge: it follows the rounded corners
         let col = if n.shape == ShapeKind::OrgCard { st.border } else { crate::util::darker(st.fill, 0.12) };
-        let rad = if n.shape == ShapeKind::Swimlane { 0.0 } else { st.corner_radius.min(b.height()) };
-        // round only the top corners
-        let (l, t, r, bt) = (b.left(), b.top(), b.right(), b.bottom());
-        let _ = write!(
-            out,
-            "<path d=\"M{l:.2},{bt:.2} L{l:.2},{:.2} Q{l:.2},{t:.2} {:.2},{t:.2} L{:.2},{t:.2} Q{r:.2},{t:.2} {r:.2},{:.2} L{r:.2},{bt:.2} Z\" fill=\"{}\" fill-opacity=\"{:.3}\"/>",
-            t + rad,
-            l + rad,
-            r - rad,
-            t + rad,
-            hex(col),
-            op
-        );
+        let _ = write!(out, "<path d=\"{}\" fill=\"{}\" fill-opacity=\"{:.3}\"/>", path_d(&bp, true), hex(col), op);
     }
     if st.border_width > 0.0 && g.outline.len() >= 2 {
         styled_path(out, &g.outline, true, &hex(st.border), op, st.border_width, st.border_dash);
@@ -202,15 +193,22 @@ pub fn node_svg(out: &mut String, n: &Node, cx: &ExportCtx, clip_id: &mut usize)
         }
     }
     for l in &content.lines {
+        // placed from the alignment anchor with text-anchor: the viewer's own font width decides the rest
+        let anchor = match l.align {
+            HAlign::Left => "start",
+            HAlign::Center => "middle",
+            HAlign::Right => "end",
+        };
         let _ = write!(
             out,
-            "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{:.2}\" font-weight=\"{}\" font-style=\"{}\" fill=\"{}\" fill-opacity=\"{:.3}\" xml:space=\"preserve\">{}</text>",
-            l.pos.x,
+            "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{:.2}\" font-weight=\"{}\" font-style=\"{}\" text-anchor=\"{}\" fill=\"{}\" fill-opacity=\"{:.3}\" xml:space=\"preserve\">{}</text>",
+            l.anchor_x,
             l.pos.y + l.size * 0.8,
             xml_escape(&css_font(&l.family)).replace("&apos;", "'"),
             l.size,
             if l.bold { "bold" } else { "normal" },
             if l.italic { "italic" } else { "normal" },
+            anchor,
             hex(l.color),
             op,
             xml_escape(&l.text)
@@ -408,4 +406,69 @@ pub fn embedded_project(svg: &str) -> Option<Project> {
     let b64 = rest[open_end..close].trim();
     let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
     Project::from_json(&String::from_utf8(bytes).ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::{ApproxMeasure, Labels};
+
+    /// A few blocks of every kind that has a header band or corners.
+    fn sample() -> Diagram {
+        let mut d = Diagram::new("sheet", DiagramKind::OrgChart);
+        let org = |t: &str, n: &str, st: PositionStatus| OrgData { title: t.into(), name: n.into(), department: "Dept".into(), status: st, ..Default::default() };
+        let a = d.add_node(Node { shape: ShapeKind::OrgCard, x: 20.0, y: 40.0, w: 190.0, h: 76.0, icon: Some("person".into()), org: Some(org("Chief Executive", "Ann Lee", PositionStatus::Occupied)), ..Default::default() });
+        let b = d.add_node(Node { shape: ShapeKind::OrgCard, x: 250.0, y: 40.0, w: 190.0, h: 76.0, org: Some(org("Open position", "", PositionStatus::Vacant)), ..Default::default() });
+        let c = d.add_node(Node { shape: ShapeKind::Rounded, x: 20.0, y: 170.0, w: 150.0, h: 60.0, text: "Rounded step".into(), ..Default::default() });
+        let e = d.add_node(Node { shape: ShapeKind::Rect, x: 210.0, y: 170.0, w: 120.0, h: 60.0, text: "Square".into(), ..Default::default() });
+        d.add_node(Node { shape: ShapeKind::Container, x: 0.0, y: 150.0, w: 360.0, h: 110.0, text: "Group".into(), ..Default::default() });
+        d.add_edge(Edge { from: a, to: c, kind: EdgeKind::Hierarchy, ..Default::default() });
+        d.add_edge(Edge { from: b, to: e, kind: EdgeKind::Hierarchy, ..Default::default() });
+        d
+    }
+
+    /// Development aid, not a check: writes one picture per theme (300 %) and
+    /// a project file per theme to `shots/`, to look at the corners and bands.
+    /// Run with `cargo test render_theme_sheets -- --ignored`.
+    #[test]
+    #[ignore]
+    fn render_theme_sheets() {
+        let labels = Labels { vacant: "VACANT".into(), temporary: "interim".into() };
+        let m = ApproxMeasure;
+        let _ = std::fs::create_dir_all("shots");
+        for key in ["original", "corporate", "minimal", "modern", "industrial", "technical", "monochrome", "departments", "dark"] {
+            let mut d = sample();
+            // the look a picture import would give: radius 8, mid-blue
+            for n in d.nodes.iter_mut() {
+                n.style.corner_radius = 8.0;
+                n.style.fill = [60, 120, 190, 255];
+                n.style.text_color = [255, 255, 255, 255];
+            }
+            crate::theme::apply_theme_by_person(&mut d, "corporate");
+            crate::theme::apply_theme_by_person(&mut d, key);
+            let mut p = Project { diagrams: vec![d.clone()], ..Default::default() };
+            p.meta.name = key.into();
+            p.save(std::path::Path::new(&format!("shots/R_{key}.orgm"))).unwrap();
+            // a smaller one for the canvas picture at 300 % (two blocks fit the window)
+            let mut small = d.clone();
+            small.nodes.retain(|n| matches!(n.shape, ShapeKind::OrgCard | ShapeKind::Rounded) && n.x < 200.0);
+            small.edges.clear();
+            let ids: Vec<Id> = small.nodes.iter().map(|n| n.id).collect();
+            if let (Some(a), Some(b)) = (small.node_mut(ids[0]), ids.get(1).copied()) {
+                a.x = 0.0;
+                a.y = 0.0;
+                let _ = b;
+            }
+            if let Some(n) = small.node_mut(ids[1]) {
+                n.x = 20.0;
+                n.y = 100.0;
+            }
+            let ps = Project { diagrams: vec![small], ..Default::default() };
+            ps.save(std::path::Path::new(&format!("shots/R_c_{key}.orgm"))).unwrap();
+            let cx = ExportCtx { project: &p, measure: &m, labels: &labels };
+            export_png(&d, &cx, std::path::Path::new(&format!("shots/R_{key}.png")), 288.0, false, None).unwrap();
+            let svg = to_svg(&d, &cx, &SvgOpts { background: true, embed_data: false, only: None, view: None });
+            std::fs::write(format!("shots/R_{key}.svg"), svg).unwrap();
+        }
+    }
 }

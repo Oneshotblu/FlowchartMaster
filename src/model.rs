@@ -214,6 +214,39 @@ pub enum PositionStatus {
     Temporary,
 }
 
+/// Which org fields are written inside the block (drawn in this order).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OrgShow {
+    pub title: bool,
+    pub name: bool,
+    pub department: bool,
+    pub area: bool,
+    pub manager: bool,
+    pub description: bool,
+    pub responsibilities: bool,
+    pub contact: bool,
+    pub employment: bool,
+    pub status: bool,
+}
+
+impl Default for OrgShow {
+    fn default() -> Self {
+        OrgShow {
+            title: true,
+            name: true,
+            department: false,
+            area: false,
+            manager: false,
+            description: false,
+            responsibilities: false,
+            contact: false,
+            employment: false,
+            status: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OrgData {
@@ -227,8 +260,12 @@ pub struct OrgData {
     pub contact: String,
     pub employment: String,
     pub status: PositionStatus,
+    /// Old files (and the import wizard) only have these two; used while `show` is unset.
     pub show_department: bool,
     pub show_contact: bool,
+    /// Fields shown in the block; unset = role and name plus whatever `show_department` / `show_contact` say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show: Option<OrgShow>,
     /// Staff/assistant position: drawn beside its manager, not on the next level.
     pub assistant: bool,
 }
@@ -248,8 +285,16 @@ impl Default for OrgData {
             status: PositionStatus::Occupied,
             show_department: true,
             show_contact: false,
+            show: None,
             assistant: false,
         }
+    }
+}
+
+impl OrgData {
+    /// The fields to draw: the explicit choice, else the one old files imply.
+    pub fn shown(&self) -> OrgShow {
+        self.show.unwrap_or(OrgShow { department: self.show_department, contact: self.show_contact, ..OrgShow::default() })
     }
 }
 
@@ -330,12 +375,14 @@ impl Node {
     /// Searchable/display label (for lists and pickers).
     pub fn label(&self) -> String {
         if let Some(o) = &self.org {
-            let mut s = o.title.clone();
-            if !o.name.is_empty() {
+            // fields can run over two lines: lists show them on one
+            let one = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut s = one(&o.title);
+            if !o.name.trim().is_empty() {
                 if !s.is_empty() {
                     s.push_str(" - ");
                 }
-                s.push_str(&o.name);
+                s.push_str(&one(&o.name));
             }
             if !s.is_empty() {
                 return s;
@@ -431,7 +478,8 @@ pub struct Edge {
     pub end_arrow: ArrowKind,
     pub label: String,
     pub kind: EdgeKind,
-    /// Position of the middle segment of an orthogonal connector (0..1 between the ends).
+    /// Position of the middle segment of an orthogonal connector (0..1 between the ends);
+    /// for a curved one, how strongly it bends (0.5 = the usual curve).
     pub mid: f32,
     pub locked: bool,
     pub uncertain: bool,

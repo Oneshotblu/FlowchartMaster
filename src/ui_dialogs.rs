@@ -550,11 +550,13 @@ impl App {
                     Dialog::None
                 }
             }
-            Dialog::Recovery(p) => {
+            Dialog::Recovery(list) => {
                 let mut choice = None;
                 egui::Window::new(t("misc.recover_title")).anchor(center, [0.0, 0.0]).collapsible(false).resizable(false).show(ctx, |ui| {
                     ui.label(t("misc.recover_text"));
-                    ui.label(RichText::new(format!("{} – {} {}", p.meta.name, p.diagrams.iter().map(|d| d.nodes.len()).sum::<usize>(), t("misc.objects"))).strong());
+                    for p in &list {
+                        ui.label(RichText::new(format!("{} – {} {}", p.meta.name, p.diagrams.iter().map(|d| d.nodes.len()).sum::<usize>(), t("misc.objects"))).strong());
+                    }
                     ui.horizontal(|ui| {
                         if ui.button(t("misc.recover")).clicked() {
                             choice = Some(true);
@@ -565,19 +567,26 @@ impl App {
                     });
                 });
                 match choice {
-                    Some(true) => {
-                        self.load_project(*p, None);
-                        self.dirty = true;
+                    Some(yes) => {
+                        if yes {
+                            // every recovered document comes back as its own tab, modified
+                            for p in list {
+                                self.open_doc(p, None, true);
+                            }
+                        }
+                        if let Some(r) = self.recovery.as_mut() {
+                            r.drop_old();
+                        }
                         Dialog::None
                     }
-                    Some(false) => Dialog::None,
-                    None => Dialog::Recovery(p),
+                    None => Dialog::Recovery(list),
                 }
             }
             Dialog::ConfirmDiscard(a) => {
                 let mut choice = None;
+                let name = self.doc_name(self.active);
                 egui::Window::new(t("misc.confirm_close")).anchor(center, [0.0, 0.0]).collapsible(false).resizable(false).show(ctx, |ui| {
-                    ui.label(format!("{} – {}", self.project.meta.name, t("misc.unsaved")));
+                    ui.label(format!("{} – {}", name, t("misc.unsaved")));
                     ui.horizontal(|ui| {
                         if ui.button(RichText::new(t("file.save")).strong()).clicked() {
                             choice = Some(0);
@@ -593,16 +602,26 @@ impl App {
                 match choice {
                     Some(0) => {
                         if self.save(false) {
-                            self.perform(a);
+                            self.after_confirm(a);
+                        } else {
+                            self.quit_skip.clear();
                         }
-                        Dialog::None
+                        self.take_dialog()
                     }
                     Some(1) => {
-                        self.dirty = false;
-                        self.perform(a);
+                        // leaving the program: remember this one is given up, it stays open until the end
+                        if matches!(a, PendingAction::Quit) {
+                            self.quit_skip.push(self.docs[self.active].uid);
+                        } else {
+                            self.dirty = false;
+                        }
+                        self.after_confirm(a);
+                        self.take_dialog()
+                    }
+                    Some(_) => {
+                        self.quit_skip.clear();
                         Dialog::None
                     }
-                    Some(_) => Dialog::None,
                     None => Dialog::ConfirmDiscard(a),
                 }
             }
@@ -686,7 +705,7 @@ impl App {
                         }
                         U::Downloaded { .. } => {
                             ui.label(t("upd.ready"));
-                            if self.dirty {
+                            if self.any_dirty() {
                                 ui.label(RichText::new(t("upd.save_first")).small());
                             }
                         }
@@ -726,22 +745,14 @@ impl App {
                         crate::update::spawn_download(r, self.online.clone(), ctx.clone());
                         Dialog::Online
                     }
-                    (2, U::Downloaded { path, .. }) => {
-                        let saved = !self.dirty || self.save(false);
-                        if !saved {
-                            Dialog::Online
-                        } else {
-                            match crate::update::run_downloaded(&path) {
-                                Ok(()) => {
-                                    self.dirty = false;
-                                    self.allow_close = true;
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                    Dialog::None
-                                }
-                                Err(e) => Dialog::Message(t("upd.title").into(), e),
-                            }
+                    (2, U::Downloaded { path, .. }) => match crate::update::run_downloaded(&path) {
+                        // leaving goes through the usual question for every modified document
+                        Ok(()) => {
+                            self.request(PendingAction::Quit);
+                            self.take_dialog()
                         }
-                    }
+                        Err(e) => Dialog::Message(t("upd.title").into(), e),
+                    },
                     (4, _) => {
                         crate::update::spawn_check(self.settings.update_repo.clone(), self.online.clone(), ctx.clone());
                         Dialog::Online
@@ -775,7 +786,7 @@ impl App {
                     }).strong());
                     ui.label(format!("{} {}", t("upd.version"), crate::update::VERSION_LABEL));
                     ui.label(RichText::new(f.path.display().to_string()).small().weak());
-                    if self.dirty {
+                    if self.any_dirty() {
                         ui.label(RichText::new(t("upd.save_first")).small());
                     }
                     ui.add_space(6.0);
@@ -792,22 +803,14 @@ impl App {
                     });
                 });
                 match choice {
-                    1 => {
-                        let saved = !self.dirty || self.save(false);
-                        if saved {
-                            match crate::update::run_installer(&f) {
-                                Ok(()) => {
-                                    self.dirty = false;
-                                    self.allow_close = true;
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                    Dialog::None
-                                }
-                                Err(e) => Dialog::Message(t("upd.title").into(), e),
-                            }
-                        } else {
-                            Dialog::Update(f)
+                    1 => match crate::update::run_installer(&f) {
+                        // leaving goes through the usual question for every modified document
+                        Ok(()) => {
+                            self.request(PendingAction::Quit);
+                            self.take_dialog()
                         }
-                    }
+                        Err(e) => Dialog::Message(t("upd.title").into(), e),
+                    },
                     2 => Dialog::None,
                     3 => {
                         self.settings.update_skip = f.release.to_string();

@@ -1,28 +1,25 @@
-//! Name and release number, the installer, and updates.
+//! Name and version, the installer, and updates.
 //!
-//! One executable does everything: saved as `FlowchartMaster-Setup-<version>-r<release>.exe`
+//! One executable does everything: saved as `FlowchartMaster-Setup-<version>.exe`
 //! (or started with `--install`) it is the installer; installed it is the program.
-//! Updates are looked for in a folder (local or on the company network) where new
-//! setup files are dropped: by default the folder the program was installed from.
-//! Nothing goes on the internet.
+//! Updates come from GitHub releases; installers can also be looked for in a
+//! folder (local or on the company network).
 
 use eframe::egui;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const APP_NAME: &str = "Flowchart Master";
 pub const EXE_NAME: &str = "FlowchartMaster.exe";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const RELEASE_STR: &str = env!("FM_RELEASE");
-pub const VERSION_LABEL: &str = concat!(env!("CARGO_PKG_VERSION"), " (release ", env!("FM_RELEASE"), ")");
+pub const VERSION_LABEL: &str = env!("CARGO_PKG_VERSION");
 const REG_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FlowchartMaster";
-
-pub fn release() -> u32 {
-    RELEASE_STR.parse().unwrap_or(1)
-}
 
 /// File name of this build's installer.
 pub fn setup_file_name() -> String {
-    format!("FlowchartMaster-Setup-{}-r{}.exe", VERSION, RELEASE_STR)
+    format!("FlowchartMaster-Setup-{}.exe", VERSION)
 }
 
 /// A newer installer found in the update folder.
@@ -33,24 +30,48 @@ pub struct Found {
     pub release: u32,
 }
 
-/// Version and release from an installer's file name.
-pub fn parse_setup_name(name: &str) -> Option<(String, u32)> {
-    let low = name.to_lowercase();
-    let rest = low.strip_prefix("flowchartmaster-setup-")?.strip_suffix(".exe")?;
-    let (ver, rel) = rest.rsplit_once("-r")?;
-    Some((ver.to_string(), rel.parse().ok()?))
+/// Numbers in a version text ("v1.2.0", "1.1.0-r3" → [1, 2, 0], [1, 1, 0]).
+pub fn version_parts(v: &str) -> Vec<u32> {
+    v.trim_start_matches(|c: char| !c.is_ascii_digit()).split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).take(3).collect()
 }
 
-/// The newest installer in `folder` with a higher release than this program.
+/// True when `candidate` is a newer semver version than `current`.
+pub fn is_newer_version(candidate: &str, current: &str) -> bool {
+    let (a, b) = (version_parts(candidate), version_parts(current));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// Version from an installer's file name: `FlowchartMaster-Setup-1.2.0.exe`
+/// and the old `FlowchartMaster-Setup-1.1.0-r3.exe` (counts as 1.1.0).
+pub fn parse_setup_version(name: &str) -> Option<String> {
+    let low = name.trim().to_lowercase();
+    let rest = low.strip_prefix("flowchartmaster-setup-")?.strip_suffix(".exe")?;
+    let base = match rest.rsplit_once("-r") {
+        Some((ver, rel)) if !rel.is_empty() && rel.chars().all(|c| c.is_ascii_digit()) => ver,
+        _ => rest,
+    };
+    let nums: Vec<u32> = base.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<_>>>()?;
+    if nums.len() < 2 || nums.len() > 3 {
+        return None;
+    }
+    Some(base.to_string())
+}
+
+/// The newest installer in `folder` newer than this program.
 pub fn scan(folder: &Path) -> Option<Found> {
     let rd = std::fs::read_dir(folder).ok()?;
     let mut best: Option<Found> = None;
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if let Some((version, rel)) = parse_setup_name(&name) {
-            if rel > release() && best.as_ref().map(|b| rel > b.release).unwrap_or(true) {
-                best = Some(Found { path: e.path(), version, release: rel });
-            }
+        let Some(version) = parse_setup_version(&name) else { continue };
+        if is_newer_version(&version, VERSION) && best.as_ref().map(|b| is_newer_version(&version, &b.version)).unwrap_or(true) {
+            best = Some(Found { path: e.path(), version, release: 0 });
         }
     }
     best
@@ -108,12 +129,11 @@ fn reg_query(name: &str) -> Option<String> {
     None
 }
 
-/// The installed copy, if any: (folder, release, version).
+/// The installed copy, if any: (folder, 0, version).
 pub fn installed() -> Option<(PathBuf, u32, String)> {
     let dir = reg_query("InstallLocation")?;
-    let rel = reg_query("Release").and_then(|r| u32::from_str_radix(r.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
     let ver = reg_query("DisplayVersion").unwrap_or_default();
-    Some((PathBuf::from(dir), rel, ver))
+    Some((PathBuf::from(dir), 0, ver))
 }
 
 fn ps_quote(p: &Path) -> String {
@@ -150,7 +170,7 @@ pub struct InstallOptions {
 
 /// Copy this program into `dir` (waiting for a running copy to close), add the
 /// guide and samples, shortcuts, the .orgm file type and the Windows
-/// "Installed apps" entry with the release number.
+/// "Installed apps" entry with the version.
 pub fn install(o: &InstallOptions) -> Result<PathBuf, String> {
     let src = std::env::current_exe().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&o.dir).map_err(|e| format!("{}: {}", o.dir.display(), e))?;
@@ -182,7 +202,6 @@ pub fn install(o: &InstallOptions) -> Result<PathBuf, String> {
     let info = serde_json::json!({
         "product": APP_NAME,
         "version": VERSION,
-        "release": release(),
         "source_folder": source_folder,
     });
     let _ = std::fs::write(o.dir.join("install.json"), serde_json::to_string_pretty(&info).unwrap_or_default());
@@ -203,7 +222,6 @@ pub fn install(o: &InstallOptions) -> Result<PathBuf, String> {
     reg_add(REG_KEY, Some("InstallLocation"), "REG_SZ", &o.dir.display().to_string());
     reg_add(REG_KEY, Some("DisplayIcon"), "REG_SZ", &format!("{},0", exe));
     reg_add(REG_KEY, Some("UninstallString"), "REG_SZ", &format!("\"{}\" --uninstall", exe));
-    reg_add(REG_KEY, Some("Release"), "REG_DWORD", &release().to_string());
     reg_add(REG_KEY, Some("NoModify"), "REG_DWORD", "1");
     reg_add(REG_KEY, Some("NoRepair"), "REG_DWORD", "1");
     reg_add("HKCU\\Software\\Classes\\.orgm", None, "REG_SZ", "FlowchartMaster.Project");
@@ -294,35 +312,8 @@ fn now_label() -> String {
     format!("{:02}:{:02} UTC", h, m)
 }
 
-/// Numbers in a version text ("v1.2.0" → [1, 2, 0]).
-fn version_parts(v: &str) -> Vec<u32> {
-    v.trim_start_matches(|c: char| !c.is_ascii_digit()).split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).take(3).collect()
-}
-
-/// Release number written in a tag or file name as "r<N>" ("v1.2.0-r3", "r3", "release-3").
-fn release_in(text: &str) -> Option<u32> {
-    let low = text.to_lowercase();
-    if let Some((_, rel)) = low.rsplit_once("-r").or_else(|| low.rsplit_once("release-")) {
-        let digits: String = rel.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if let Ok(n) = digits.parse() {
-            return Some(n);
-        }
-    }
-    let digits: String = low.strip_prefix('r')?.chars().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse().ok()
-}
-
-/// Newer than this program: a higher version, or the same version with a higher release number
-/// (a higher release number alone also counts when the version isn't written).
-fn is_newer(version: &str, rel: Option<u32>) -> bool {
-    let (a, b) = (version_parts(version), version_parts(VERSION));
-    if !a.is_empty() && a > b {
-        return true;
-    }
-    if !a.is_empty() && a < b {
-        return false;
-    }
-    rel.map(|r| r > release()).unwrap_or(false)
+fn version_from_tag(tag: &str) -> String {
+    tag.trim().trim_start_matches(|c: char| !c.is_ascii_digit()).split(|c: char| !c.is_ascii_digit() && c != '.').next().unwrap_or("").to_string()
 }
 
 fn get_json(url: &str) -> Result<serde_json::Value, String> {
@@ -366,7 +357,7 @@ fn pick_asset(assets: &[serde_json::Value]) -> Option<(String, String, u64)> {
 
 /// Ask GitHub for the newest release of `repo`. Ok(None) = this program is the latest.
 /// Looks at published releases first; a repository without releases is searched
-/// for an uploaded FlowchartMaster-Setup-<version>-r<N>.exe in its main folders.
+/// for an uploaded FlowchartMaster-Setup-<version>.exe in its main folders.
 pub fn check_github(repo: &str) -> Result<(Option<Remote>, String), String> {
     let repo = repo.trim().trim_start_matches("https://github.com/").trim_end_matches('/').trim_end_matches(".git");
     let api = format!("https://api.github.com/repos/{}", repo);
@@ -378,30 +369,27 @@ pub fn check_github(repo: &str) -> Result<(Option<Remote>, String), String> {
                 let tag = r["tag_name"].as_str().unwrap_or("").to_string();
                 let assets = r["assets"].as_array().cloned().unwrap_or_default();
                 let Some((file_name, url, size)) = pick_asset(&assets) else { continue };
-                let from_name = parse_setup_name(&file_name);
-                let version = from_name.as_ref().map(|x| x.0.clone()).unwrap_or_else(|| tag.trim_start_matches(|c: char| !c.is_ascii_digit()).to_string());
-                let rel = from_name.map(|x| x.1).or_else(|| release_in(&tag));
+                let version = parse_setup_version(&file_name).unwrap_or_else(|| version_from_tag(&tag));
+                if version.is_empty() {
+                    continue;
+                }
                 let remote = Remote {
-                    tag: tag.clone(),
+                    tag,
                     version,
-                    release: rel,
+                    release: None,
                     download_url: url,
                     file_name,
                     size,
                     page_url: r["html_url"].as_str().unwrap_or("").to_string(),
                     notes: r["body"].as_str().unwrap_or("").chars().take(3000).collect(),
                 };
-                let rank = |x: &Remote| (x.release.unwrap_or(0), version_parts(&x.version));
-                if best.as_ref().map(|b| rank(&remote) > rank(b)).unwrap_or(true) {
+                if best.as_ref().map(|b| is_newer_version(&remote.version, &b.version)).unwrap_or(true) {
                     best = Some(remote);
                 }
             }
             if let Some(b) = best {
-                let label = match b.release {
-                    Some(r) => format!("{} (release {})", b.version, r),
-                    None => b.version.clone(),
-                };
-                let newer = is_newer(&b.version, b.release);
+                let label = b.version.clone();
+                let newer = is_newer_version(&b.version, VERSION);
                 return Ok((if newer { Some(b) } else { None }, label));
             }
         }
@@ -421,13 +409,13 @@ pub fn check_github(repo: &str) -> Result<(Option<Remote>, String), String> {
         let Ok(v) = get_json(&url) else { continue };
         for f in v.as_array().cloned().unwrap_or_default() {
             let name = f["name"].as_str().unwrap_or("").to_string();
-            let Some((version, rel)) = parse_setup_name(&name) else { continue };
+            let Some(version) = parse_setup_version(&name) else { continue };
             let Some(dl) = f["download_url"].as_str() else { continue };
-            if best.as_ref().map(|b| Some(rel) > b.release).unwrap_or(true) {
+            if best.as_ref().map(|b| is_newer_version(&version, &b.version)).unwrap_or(true) {
                 best = Some(Remote {
-                    tag: format!("r{}", rel),
+                    tag: format!("v{}", version),
                     version,
-                    release: Some(rel),
+                    release: None,
                     download_url: dl.to_string(),
                     file_name: name,
                     size: f["size"].as_u64().unwrap_or(0),
@@ -439,8 +427,8 @@ pub fn check_github(repo: &str) -> Result<(Option<Remote>, String), String> {
     }
     match best {
         Some(b) => {
-            let label = format!("{} (release {})", b.version, b.release.unwrap_or(0));
-            let newer = is_newer(&b.version, b.release);
+            let label = b.version.clone();
+            let newer = is_newer_version(&b.version, VERSION);
             Ok((if newer { Some(b) } else { None }, label))
         }
         None => Err(if crate::i18n::is_italian() {
@@ -451,15 +439,46 @@ pub fn check_github(repo: &str) -> Result<(Option<Remote>, String), String> {
     }
 }
 
-/// Check GitHub in the background and record the outcome in `state`.
-pub fn spawn_check(repo: String, state: Shared, ctx: egui::Context) {
-    if let Ok(mut s) = state.lock() {
+static PENDING: AtomicBool = AtomicBool::new(false);
+static CHECK_ENABLED: AtomicBool = AtomicBool::new(true);
+
+fn last_slot() -> &'static Mutex<Option<Instant>> {
+    static L: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(None))
+}
+
+fn last_check() -> Option<Instant> {
+    *last_slot().lock().ok()?
+}
+
+fn set_last_check(t: Instant) {
+    if let Ok(mut g) = last_slot().lock() {
+        *g = Some(t);
+    }
+}
+
+fn spawn_check_with(repo: String, state: Shared, ctx: egui::Context, delay: Option<Duration>, wait_enabled: bool) {
+    if let Ok(s) = state.lock() {
         if matches!(*s, UpdateState::Checking | UpdateState::Downloading { .. }) {
             return;
         }
-        *s = UpdateState::Checking;
+    }
+    if PENDING.swap(true, Ordering::SeqCst) {
+        return;
     }
     std::thread::spawn(move || {
+        if let Some(d) = delay {
+            std::thread::sleep(d);
+        }
+        if wait_enabled && !CHECK_ENABLED.load(Ordering::Relaxed) {
+            PENDING.store(false, Ordering::SeqCst);
+            return;
+        }
+        if let Ok(mut s) = state.lock() {
+            *s = UpdateState::Checking;
+        }
+        set_last_check(Instant::now());
+        ctx.request_repaint();
         let result = check_github(&repo);
         if let Ok(mut s) = state.lock() {
             *s = match result {
@@ -468,11 +487,60 @@ pub fn spawn_check(repo: String, state: Shared, ctx: egui::Context) {
                 Err(reason) => UpdateState::Failed { checked: now_label(), reason },
             };
         }
+        PENDING.store(false, Ordering::SeqCst);
         ctx.request_repaint();
     });
 }
 
-/// Download the release's program file to the temporary folder (as a Setup file)
+/// Check GitHub in the background and record the outcome in `state`.
+/// The first check waits ~4 s after start-up; later calls start at once.
+pub fn spawn_check(repo: String, state: Shared, ctx: egui::Context) {
+    let first = last_check().is_none();
+    spawn_check_with(repo, state, ctx, if first { Some(Duration::from_secs(4)) } else { None }, first);
+}
+
+/// Check GitHub now (manual "Check for updates").
+pub fn spawn_check_now(repo: String, state: Shared, ctx: egui::Context) {
+    spawn_check_with(repo, state, ctx, None, false);
+}
+
+/// First check ~4 s after start-up, then every 12 hours (normal mode only).
+pub fn tick(app: &crate::app::App, ctx: &egui::Context) {
+    if app.mode != crate::app::Mode::Normal {
+        return;
+    }
+    let enabled = app.settings.update_check && app.settings.update_online;
+    CHECK_ENABLED.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        return;
+    }
+    let busy = app.online.lock().map(|s| matches!(*s, UpdateState::Checking | UpdateState::Downloading { .. })).unwrap_or(false);
+    if busy {
+        return;
+    }
+    let twelve = Duration::from_secs(12 * 3600);
+    match last_check() {
+        None => {
+            if !PENDING.load(Ordering::SeqCst) {
+                spawn_check(app.settings.update_repo.clone(), app.online.clone(), ctx.clone());
+            }
+        }
+        Some(t) => {
+            let elapsed = t.elapsed();
+            if elapsed >= twelve {
+                spawn_check(app.settings.update_repo.clone(), app.online.clone(), ctx.clone());
+            } else {
+                ctx.request_repaint_after((twelve - elapsed).min(Duration::from_secs(3600)));
+            }
+        }
+    }
+}
+
+fn downloads_folder() -> PathBuf {
+    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Downloads")
+}
+
+/// Download the release's Setup file into Downloads as `.part`, then rename it,
 /// in the background, with progress in `state`.
 pub fn spawn_download(remote: Remote, state: Shared, ctx: egui::Context) {
     if let Ok(mut s) = state.lock() {
@@ -483,15 +551,15 @@ pub fn spawn_download(remote: Remote, state: Shared, ctx: egui::Context) {
             let resp = ureq::get(&remote.download_url)
                 .set("User-Agent", &user_agent())
                 .set("Accept", "application/octet-stream")
-                .timeout(std::time::Duration::from_secs(600))
+                .timeout(Duration::from_secs(600))
                 .call()
                 .map_err(|e| e.to_string())?;
-            let total = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(remote.size);
-            let dir = std::env::temp_dir().join("FlowchartMaster-update");
+            let header_total: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let total = if remote.size > 0 { remote.size } else { header_total };
+            let dir = downloads_folder();
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let rel = remote.release.map(|r| format!("-r{}", r)).unwrap_or_default();
-            let path = dir.join(format!("FlowchartMaster-Setup-{}{}.exe", remote.version, rel));
-            let part = path.with_extension("part");
+            let path = dir.join(&remote.file_name);
+            let part = dir.join(format!("{}.part", remote.file_name));
             let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
             let mut reader = resp.into_reader();
             let mut buf = vec![0u8; 64 * 1024];
@@ -509,12 +577,16 @@ pub fn spawn_download(remote: Remote, state: Shared, ctx: egui::Context) {
                 ctx.request_repaint();
             }
             drop(out);
-            if done < 100_000 {
-                return Err(format!("download too small ({} bytes)", done));
+            let fail = |msg: String| -> Result<PathBuf, String> {
+                let _ = std::fs::remove_file(&part);
+                Err(msg)
+            };
+            if total > 0 && done != total {
+                return fail(format!("incomplete file ({} of {} bytes)", done, total));
             }
             let mut head = [0u8; 2];
             if std::fs::File::open(&part).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_err() || &head != b"MZ" {
-                return Err("the downloaded file is not a Windows program".into());
+                return fail("the downloaded file is not a Windows program".into());
             }
             let _ = std::fs::remove_file(&path);
             std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
@@ -533,6 +605,262 @@ pub fn spawn_download(remote: Remote, state: Shared, ctx: egui::Context) {
 /// Start a downloaded installer in update mode.
 pub fn run_downloaded(path: &Path) -> Result<(), String> {
     std::process::Command::new(path).args(["--install", "--update"]).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------------ update button and window
+
+fn window_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::new("fm-update-window")).unwrap_or(false))
+}
+
+fn set_window_open(ctx: &egui::Context, open: bool) {
+    ctx.data_mut(|d| {
+        if open {
+            d.insert_temp(egui::Id::new("fm-update-window"), true);
+        } else {
+            d.remove_temp::<bool>(egui::Id::new("fm-update-window"));
+        }
+    });
+}
+
+fn remote_of(state: &UpdateState) -> Option<&Remote> {
+    match state {
+        UpdateState::Available(r)
+        | UpdateState::Downloading { remote: r, .. }
+        | UpdateState::Downloaded { remote: r, .. }
+        | UpdateState::DownloadFailed { remote: r, .. } => Some(r),
+        _ => None,
+    }
+}
+
+fn is_skipped(remote: &Remote, skip: &str) -> bool {
+    let s = skip.trim();
+    if s.is_empty() {
+        return false;
+    }
+    if s == remote.version || remote.release.map(|n| n.to_string() == s).unwrap_or(false) {
+        return true;
+    }
+    !version_parts(s).is_empty() && !is_newer_version(&remote.version, s) && !is_newer_version(s, &remote.version)
+}
+
+fn human_size(n: u64) -> String {
+    if n >= 1_048_576 {
+        format!("{:.1} MB", n as f64 / 1_048_576.0)
+    } else if n >= 1024 {
+        format!("{:.0} KB", n as f64 / 1024.0)
+    } else {
+        format!("{} B", n)
+    }
+}
+
+/// Manual "Check for updates" from the Help menu: open the window and check now.
+pub fn manual_check(app: &mut crate::app::App) {
+    let ctx = app.measure_ctx.clone();
+    set_window_open(&ctx, true);
+    spawn_check_now(app.settings.update_repo.clone(), app.online.clone(), ctx);
+}
+
+/// Red update button in the toolbar and the update window.
+pub fn ui(app: &mut crate::app::App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    tick(app, &ctx);
+    let state = app.online.lock().map(|s| s.clone()).unwrap_or(UpdateState::NotChecked);
+    if let Some(r) = remote_of(&state) {
+        if !is_skipped(r, &app.settings.update_skip) {
+            let red = egui::Color32::from_rgb(214, 48, 49);
+            let red_hover = egui::Color32::from_rgb(235, 60, 60);
+            let t = ui.ctx().input(|i| i.time) as f32;
+            let glow = 0.75 + 0.25 * (t * 2.5).sin().abs();
+            let label = crate::i18n::t("upd.update");
+            let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(13.0), egui::Color32::WHITE);
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley.size().x + 40.0, 26.0), egui::Sense::click());
+            let fill = if resp.hovered() { red_hover } else { red.gamma_multiply(glow).to_opaque() };
+            let p = ui.painter();
+            p.rect_filled(rect, 6.0, fill);
+            // download arrow, drawn
+            let c = egui::pos2(rect.left() + 15.0, rect.center().y);
+            let s = egui::Stroke::new(1.8, egui::Color32::WHITE);
+            p.line_segment([c + egui::vec2(0.0, -6.0), c + egui::vec2(0.0, 4.0)], s);
+            p.line_segment([c + egui::vec2(-4.0, 0.0), c + egui::vec2(0.0, 4.5)], s);
+            p.line_segment([c + egui::vec2(4.0, 0.0), c + egui::vec2(0.0, 4.5)], s);
+            p.line_segment([c + egui::vec2(-6.0, 7.0), c + egui::vec2(6.0, 7.0)], s);
+            p.text(egui::pos2(rect.left() + 28.0, rect.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.0), egui::Color32::WHITE);
+            ui.ctx().request_repaint_after(Duration::from_millis(60));
+            app.hud.update_button = true;
+            if resp.on_hover_text(crate::i18n::t("upd.button_tip")).clicked() {
+                set_window_open(&ctx, true);
+            }
+        }
+    }
+    update_window(app, &ctx);
+}
+
+fn update_window(app: &mut crate::app::App, ctx: &egui::Context) {
+    use crate::update::UpdateState as U;
+    if !window_open(ctx) {
+        return;
+    }
+    let state = app.online.lock().map(|s| s.clone()).unwrap_or(U::NotChecked);
+    let remote = remote_of(&state).cloned();
+    let mut keep = true;
+    let mut start_dl = false;
+    let mut install: Option<PathBuf> = None;
+    let mut skip = false;
+    let mut close = false;
+    let mut recheck = false;
+    let red = egui::Color32::from_rgb(214, 48, 49);
+    egui::Window::new(crate::i18n::t("upd.title"))
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .collapsible(false)
+        .resizable(false)
+        .open(&mut keep)
+        .show(ctx, |ui| {
+            ui.set_min_width(460.0);
+            ui.label(format!("{} {}", crate::i18n::t("upd.version"), VERSION_LABEL));
+            if let Some(r) = &remote {
+                ui.label(egui::RichText::new(format!("{} {}", crate::i18n::t("upd.new_version"), r.version)).strong().color(red));
+            }
+            match &state {
+                U::NotChecked | U::Checking => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(crate::i18n::t("upd.checking"));
+                    });
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+                U::UpToDate { checked, latest } => {
+                    ui.label(egui::RichText::new(crate::i18n::t("upd.up_to_date")).strong().color(egui::Color32::from_rgb(40, 150, 70)));
+                    ui.label(egui::RichText::new(format!("{} {} · {} {}", crate::i18n::t("upd.latest_online"), latest, crate::i18n::t("upd.checked_at"), checked)).small().weak());
+                }
+                U::Failed { checked, reason } => {
+                    ui.label(egui::RichText::new(crate::i18n::t("upd.failed")).strong().color(egui::Color32::from_rgb(200, 110, 20)));
+                    ui.label(egui::RichText::new(format!("{} ({} {})", reason, crate::i18n::t("upd.checked_at"), checked)).small().weak());
+                }
+                _ => {}
+            }
+            if let Some(r) = &remote {
+                if !r.notes.trim().is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(crate::i18n::t("upd.notes")).strong());
+                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                        ui.label(egui::RichText::new(r.notes.trim()).small());
+                    });
+                }
+                ui.add_space(6.0);
+                match &state {
+                    U::Downloading { done, total, .. } => {
+                        let f = if *total > 0 { *done as f32 / *total as f32 } else { 0.0 };
+                        ui.add(egui::ProgressBar::new(f).show_percentage().animate(true));
+                        ui.label(egui::RichText::new(format!("{} / {}", human_size(*done), human_size(*total))).small().weak());
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    }
+                    U::Downloaded { path, .. } => {
+                        ui.label(egui::RichText::new(format!("{}: {}", crate::i18n::t("upd.downloaded"), path.display())).small());
+                        ui.label(egui::RichText::new(crate::i18n::t("upd.ready")).small().weak());
+                    }
+                    U::DownloadFailed { reason, .. } => {
+                        ui.colored_label(egui::Color32::from_rgb(200, 50, 30), format!("{} {}", crate::i18n::t("upd.download_failed"), reason));
+                    }
+                    _ => {}
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    match &state {
+                        U::Available(_) | U::DownloadFailed { .. } => {
+                            let b = egui::Button::new(egui::RichText::new(crate::i18n::t("upd.download_update")).strong().color(egui::Color32::WHITE)).fill(red).min_size(egui::vec2(170.0, 30.0));
+                            if ui.add(b).clicked() {
+                                start_dl = true;
+                            }
+                            if ui.button(crate::i18n::t("upd.skip")).clicked() {
+                                skip = true;
+                            }
+                        }
+                        U::Downloaded { path, .. } => {
+                            let b = egui::Button::new(egui::RichText::new(crate::i18n::t("upd.install")).strong().color(egui::Color32::WHITE)).fill(red).min_size(egui::vec2(150.0, 30.0));
+                            if ui.add(b).clicked() {
+                                install = Some(path.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                    let later = if matches!(state, U::Downloading { .. }) { crate::i18n::t("upd.background") } else { crate::i18n::t("upd.later") };
+                    if ui.button(later).clicked() {
+                        close = true;
+                    }
+                    if !r.page_url.is_empty() && ui.link(crate::i18n::t("upd.open_page")).clicked() {
+                        ctx.open_url(egui::OpenUrl::new_tab(&r.page_url));
+                    }
+                });
+                if matches!(state, U::Available(_)) {
+                    ui.label(egui::RichText::new(crate::i18n::t("upd.download_hint")).small().weak());
+                }
+            } else if matches!(state, U::NotChecked | U::UpToDate { .. } | U::Failed { .. }) {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::t("upd.check_now")).clicked() {
+                        recheck = true;
+                    }
+                    if ui.button(crate::i18n::t("upd.later")).clicked() {
+                        close = true;
+                    }
+                });
+            }
+        });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || !keep {
+        close = true;
+    }
+    if start_dl {
+        if let Some(r) = &remote {
+            spawn_download(r.clone(), app.online.clone(), ctx.clone());
+        }
+    }
+    if skip {
+        if let Some(r) = &remote {
+            app.settings.update_skip = r.version.clone();
+            if app.mode == crate::app::Mode::Normal {
+                app.settings.save();
+            }
+            if let Ok(mut s) = app.online.lock() {
+                *s = U::UpToDate { checked: String::new(), latest: format!("{} ({})", r.version, crate::i18n::t("upd.skipped")) };
+            }
+        }
+        close = true;
+    }
+    if recheck {
+        let c = app.measure_ctx.clone();
+        spawn_check_now(app.settings.update_repo.clone(), app.online.clone(), c);
+    }
+    if let Some(path) = install {
+        match run_downloaded(&path) {
+            Ok(()) => {
+                close = true;
+                app.request(crate::app::PendingAction::Quit);
+            }
+            Err(e) => {
+                app.dialog = crate::app::Dialog::Message(crate::i18n::t("upd.title").into(), e);
+                close = true;
+            }
+        }
+    }
+    if close {
+        set_window_open(ctx, false);
+    }
+}
+
+/// Self-test helpers: semver comparison and asset file names.
+pub fn selftest() -> (bool, String) {
+    let legacy = parse_setup_version("FlowchartMaster-Setup-1.1.0-r3.exe");
+    let current = parse_setup_version("FlowchartMaster-Setup-1.2.0.exe");
+    let gt = legacy.as_deref().map(|v| is_newer_version("1.2.0", v)).unwrap_or(false) && is_newer_version("1.2.0", "1.1.0-r3");
+    let eq = !is_newer_version("1.2.0", "1.2.0") && !is_newer_version("1.2.0", "1.2.0");
+    let ten = is_newer_version("1.10.0", "1.9.9");
+    let ok = legacy.as_deref() == Some("1.1.0") && current.as_deref() == Some("1.2.0") && gt && eq && ten && parse_setup_version("other-1.2.0.exe").is_none();
+    let detail = format!(
+        "asset names: {:?} → {:?}, {:?} → {:?}; semver: 1.2.0 > 1.1.0-r3 {}, 1.2.0 = 1.2.0 {}, 1.10.0 > 1.9.9 {}",
+        "FlowchartMaster-Setup-1.2.0.exe", current, "FlowchartMaster-Setup-1.1.0-r3.exe", legacy, gt, eq, ten
+    );
+    (ok, detail)
 }
 
 // ------------------------------------------------------------------ installer window
@@ -606,23 +934,25 @@ impl eframe::App for SetupApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             match &self.phase {
                 Phase::Ready => {
-                    if let Some((d, rel, ver)) = &self.installed {
-                        let msg = if *rel > release() {
+                    if let Some((d, _rel, ver)) = &self.installed {
+                        let inst_newer = is_newer_version(ver, VERSION);
+                        let this_newer = is_newer_version(VERSION, ver);
+                        let msg = if inst_newer {
                             if it {
-                                format!("È già installata una release più recente ({}) in {}. Puoi comunque installare questa.", ver, d.display())
+                                format!("È già installata una versione più recente ({}) in {}. Puoi comunque installare questa.", ver, d.display())
                             } else {
-                                format!("A newer release ({}) is already installed in {}. You can still install this one.", ver, d.display())
+                                format!("A newer version ({}) is already installed in {}. You can still install this one.", ver, d.display())
                             }
-                        } else if *rel == release() {
+                        } else if !this_newer && !version_parts(ver).is_empty() {
                             if it {
-                                format!("Questa release è già installata in {}: verrà reinstallata.", d.display())
+                                format!("Questa versione è già installata in {}: verrà reinstallata.", d.display())
                             } else {
-                                format!("This release is already installed in {}: it will be reinstalled.", d.display())
+                                format!("This version is already installed in {}: it will be reinstalled.", d.display())
                             }
                         } else if it {
-                            format!("Aggiornamento: la release installata ({}) in {} verrà sostituita. I tuoi progetti e le impostazioni restano.", ver, d.display())
+                            format!("Aggiornamento: la versione installata ({}) in {} verrà sostituita. I tuoi progetti e le impostazioni restano.", ver, d.display())
                         } else {
-                            format!("Update: the installed release ({}) in {} will be replaced. Your projects and settings stay.", ver, d.display())
+                            format!("Update: the installed version ({}) in {} will be replaced. Your projects and settings stay.", ver, d.display())
                         };
                         ui.label(egui::RichText::new(msg).strong());
                         ui.add_space(6.0);

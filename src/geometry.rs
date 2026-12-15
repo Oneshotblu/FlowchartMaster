@@ -197,6 +197,47 @@ pub fn shape_geom(n: &Node) -> ShapeGeom {
     ShapeGeom { outline, deco, band, text_rect }
 }
 
+/// The header band as a polygon: the block's own outline cut at the band's
+/// lower edge, so the band follows the rounded corners exactly instead of
+/// being a rectangle with its own (different) radius.
+pub fn band_poly(g: &ShapeGeom) -> Option<Vec<Pos2>> {
+    let yb = g.band?.bottom();
+    let src = &g.outline;
+    let mut out = Vec::new();
+    for i in 0..src.len() {
+        let (a, c) = (src[i], src[(i + 1) % src.len()]);
+        if a.y <= yb {
+            out.push(a);
+        }
+        if (a.y <= yb) != (c.y <= yb) {
+            out.push(pos2(a.x + (c.x - a.x) * (yb - a.y) / (c.y - a.y), yb));
+        }
+    }
+    (out.len() >= 3).then_some(out)
+}
+
+/// The block's contour moved `d` outwards (drawing units): the line selection,
+/// hover and "uncertain" marks follow, so rounded or angled blocks get a
+/// matching halo instead of a rectangle.
+pub fn halo_outline(n: &Node, d: f32) -> Vec<Pos2> {
+    let r = node_rect(n);
+    let mut out = Vec::new();
+    match n.shape {
+        ShapeKind::Rounded | ShapeKind::OrgCard | ShapeKind::Container => {
+            let rad = n.style.corner_radius.min(r.width() * 0.5).min(r.height() * 0.5).max(0.0);
+            rounded_rect_pts(r.expand(d), rad + d, &mut out);
+        }
+        ShapeKind::Terminal => rounded_rect_pts(r.expand(d), r.width().min(r.height()) * 0.5 + d, &mut out),
+        _ => {
+            let poly = hit_outline(n);
+            // the offset goes to the left of the travel direction: outside only for clockwise (on screen) outlines
+            let area: f32 = (0..poly.len()).map(|i| poly[i].x * poly[(i + 1) % poly.len()].y - poly[(i + 1) % poly.len()].x * poly[i].y).sum();
+            out = offset_polyline(&poly, if area >= 0.0 { d } else { -d }, true);
+        }
+    }
+    out
+}
+
 /// Polygon of a node used for hit tests and anchors (text nodes use their box).
 pub fn hit_outline(n: &Node) -> Vec<Pos2> {
     let g = shape_geom(n);
@@ -380,7 +421,8 @@ pub fn route_edge(d: &Diagram, e: &Edge) -> Option<Vec<Pos2>> {
         Routing::Curved => {
             let p0 = anchor(a, s0);
             let p3 = anchor(b, s1);
-            let k = ((p3 - p0).length() * 0.4).max(20.0);
+            // `mid` = how far the control points reach (0.5 is the classic curve); linear in `mid`, so a drag can invert it
+            let k = e.mid.clamp(0.05, 0.95) * ((p3 - p0).length() * 0.8).max(40.0);
             let c1 = p0 + side_dir(s0) * k;
             let c2 = p3 + side_dir(s1) * k;
             let mut v = Vec::new();
@@ -911,4 +953,52 @@ fn point_in_tri(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> bool {
 
 pub fn union_rect(a: Rect, b: Rect) -> Rect {
     a.union(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(radius: f32) -> Node {
+        let mut n = Node { shape: ShapeKind::OrgCard, x: 10.0, y: 20.0, w: 190.0, h: 76.0, ..Default::default() };
+        n.style.corner_radius = radius;
+        n
+    }
+
+    #[test]
+    fn header_band_follows_the_rounded_corners() {
+        let n = card(14.0);
+        let g = shape_geom(&n);
+        let band = band_poly(&g).expect("org cards have a band");
+        let (top, bottom) = (n.y, n.y + 5.0);
+        // never outside the band's rows, and at the very top it starts where the outline does (not at the box corner)
+        assert!(band.iter().all(|p| p.y >= top - 1e-3 && p.y <= bottom + 1e-3));
+        let left_at_top = band.iter().filter(|p| (p.y - top).abs() < 1e-3).map(|p| p.x).fold(f32::INFINITY, f32::min);
+        assert!(left_at_top >= n.x + 13.0, "band starts at x={} on a card whose corner radius is 14", left_at_top);
+        // every band point lies inside (or on) the card's outline
+        for p in &band {
+            let inside = g.outline.iter().any(|o| (*o - *p).length() < 1e-3) || point_in_poly(*p + vec2(0.0, 0.01), &g.outline) || point_in_poly(*p - vec2(0.0, 0.01), &g.outline);
+            assert!(inside, "{:?} sticks out of the outline", p);
+        }
+        // square blocks: the band is the plain strip
+        let sq = band_poly(&shape_geom(&card(0.0))).unwrap();
+        assert!(sq.iter().any(|p| (p.x - n.x).abs() < 1e-3 && (p.y - n.y).abs() < 1e-3));
+    }
+
+    #[test]
+    fn halo_goes_round_the_block_at_the_asked_distance() {
+        let d = 4.0;
+        for shape in [ShapeKind::Rounded, ShapeKind::Rect, ShapeKind::Diamond, ShapeKind::Hexagon, ShapeKind::Terminal, ShapeKind::Ellipse] {
+            let n = Node { shape, x: 0.0, y: 0.0, w: 120.0, h: 60.0, ..Default::default() };
+            let halo = halo_outline(&n, d);
+            let inner = hit_outline(&n);
+            assert!(halo.len() >= 4);
+            // every halo point is outside the block and at least about d away from its outline (a sharp corner is mitred, so farther)
+            for p in &halo {
+                assert!(!point_in_poly(*p, &inner), "{:?}: {:?} is inside", shape, p);
+                let dist = dist_to_polyline(*p, &[inner.clone(), vec![inner[0]]].concat());
+                assert!(dist >= d - 0.6 && dist <= d / 0.3 + 0.1, "{:?}: {:?} is {} away", shape, p, dist);
+            }
+        }
+    }
 }

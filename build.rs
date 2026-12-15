@@ -1,13 +1,11 @@
-//! Build script: the progressive release number (release.txt) and, on Windows,
-//! the program icon and version information embedded in the executable.
+//! Build script: on Windows, the program icon and version information
+//! (taken from Cargo.toml) embedded in the executable.
 
 use std::path::PathBuf;
 
 fn main() {
-    println!("cargo:rerun-if-changed=release.txt");
+    println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=assets/icon.ico");
-    let release: u32 = std::fs::read_to_string("release.txt").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(1);
-    println!("cargo:rustc-env=FM_RELEASE={}", release);
 
     let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
@@ -25,12 +23,12 @@ fn main() {
     let mut parts: Vec<u32> = ver.split('.').filter_map(|p| p.parse().ok()).collect();
     parts.resize(3, 0);
     let (a, b, c) = (parts[0], parts[1], parts[2]);
-    let label = format!("{} (release {})", ver, release);
+    let label = ver;
     let rc_text = format!(
         r#"1 ICON "{icon}"
 1 VERSIONINFO
-FILEVERSION {a},{b},{c},{release}
-PRODUCTVERSION {a},{b},{c},{release}
+FILEVERSION {a},{b},{c},0
+PRODUCTVERSION {a},{b},{c},0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L

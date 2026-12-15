@@ -137,11 +137,13 @@ fn slide_xml(d: &Diagram, labels: &Labels, sw: i64, sh: i64) -> String {
             "<a:ln><a:noFill/></a:ln>".to_string()
         } else {
             format!(
-                "<a:ln w=\"{}\"{}><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill><a:prstDash val=\"{}\"/></a:ln>",
+                "<a:ln w=\"{}\"{}><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill><a:prstDash val=\"{}\"/>{}</a:ln>",
                 (st.border_width * if st.border_dash == Dash::Double { 3.0 } else { 1.0 } * k) as i64,
                 if st.border_dash == Dash::Double { " cmpd=\"dbl\"" } else { "" },
                 hex6(st.border),
-                dash_name(st.border_dash)
+                dash_name(st.border_dash),
+                // squared blocks keep sharp corners
+                if st.corner_radius <= 0.5 { "<a:miter lim=\"800000\"/>" } else { "" }
             )
         };
         let effect = if st.shadow {
