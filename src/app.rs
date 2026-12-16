@@ -244,6 +244,8 @@ pub struct App {
     pub page_rects: Vec<Rect>,
     /// Files handed over by a second start of the program.
     pub open_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    /// Window title last sent to the system (sending it again would wake the window every frame).
+    pub shown_title: String,
 }
 
 /// Marks Windows-clipboard text that carries copied shapes.
@@ -352,6 +354,7 @@ impl App {
             doc_rects: Vec::new(),
             page_rects: Vec::new(),
             open_rx: None,
+            shown_title: String::new(),
         };
         app.docs[0].uid = app.next_uid;
         if mode == Mode::Normal {
@@ -447,7 +450,34 @@ impl App {
         if let (Mode::Screenshot(_), Some(img)) = (&mode, std::env::var_os("ORGANIGRAM_SHOT_WIZARD")) {
             app.wizard = Some(crate::wizard::Wizard::prepared(std::path::Path::new(&img), &app.settings));
         }
+        // plain start (no file asked for, nothing to recover): the last file, else one empty tab
+        if mode == Mode::Normal && open.is_empty() && matches!(app.dialog, Dialog::None) {
+            app.open_last_or_untitled();
+        }
         app
+    }
+
+    /// Start-up: open the most recent file that is still on disk; when there is none, or it cannot be
+    /// read, one empty "Untitled" tab (with a short note in the status bar, no dialog).
+    fn open_last_or_untitled(&mut self) {
+        let it = crate::i18n::is_italian();
+        let mut note = None;
+        if let Some(p) = self.settings.recent.iter().map(PathBuf::from).find(|p| p.is_file()) {
+            match Project::load(&p) {
+                Ok(pr) => {
+                    self.open_doc(pr, Some(p.clone()), false);
+                    self.set_status(format!("{} {}", if it { "Aperto" } else { "Opened" }, p.display()));
+                    return;
+                }
+                Err(e) => note = Some(format!("{} {}: {}", if it { "Impossibile aprire" } else { "Could not open" }, p.display(), e)),
+            }
+        }
+        let mut p = blank_project();
+        p.meta.name = if it { "Senza titolo".into() } else { "Untitled".into() };
+        self.open_doc(p, None, false);
+        if let Some(n) = note {
+            self.set_status(n);
+        }
     }
 
     // ------------------------------------------------------------ accessors
@@ -480,7 +510,7 @@ impl App {
         }
         self.last_undo = (self.now, key.to_string());
         self.undo.push((self.project.diagrams.clone(), self.cur));
-        let lim = self.settings.undo_limit.max(10);
+        let lim = self.settings.undo_limit.clamp(10, 2000);
         if self.undo.len() > lim {
             let n = self.undo.len() - lim;
             self.undo.drain(0..n);
@@ -1164,6 +1194,18 @@ impl App {
         }
         if let Some(r) = &self.d().reference {
             ids.push(r.image.clone());
+        }
+        // pictures no page uses any more (replaced or removed) give their texture back, now and then
+        if self.frame % 300 == 0 && !self.textures.is_empty() {
+            let used: HashSet<String> = self
+                .project
+                .diagrams
+                .iter()
+                .flat_map(|d| {
+                    d.nodes.iter().flat_map(|n| n.photo.iter().cloned().chain(n.icon.as_ref().and_then(|i| i.strip_prefix("img:")).map(String::from))).chain(d.reference.iter().map(|r| r.image.clone()))
+                })
+                .collect();
+            self.textures.retain(|k, _| used.contains(k));
         }
         let mut out = HashMap::new();
         for id in ids {

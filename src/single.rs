@@ -73,6 +73,16 @@ mod sys {
 
 pub use sys::{claim, windows_of};
 
+/// One window per data folder: a portable copy (own `portable_data` folder) runs beside an installed one.
+fn instance_name() -> String {
+    let dir = crate::util::data_dir();
+    if dir.file_name().map(|n| n == "portable_data").unwrap_or(false) {
+        let h = dir.to_string_lossy().bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
+        return format!("{}.{:08x}", MUTEX_NAME, h);
+    }
+    MUTEX_NAME.to_string()
+}
+
 pub fn requests_dir() -> PathBuf {
     crate::util::data_dir().join("open-requests")
 }
@@ -112,7 +122,7 @@ pub fn take_requests(dir: &Path) -> Option<Vec<PathBuf>> {
 /// First copy: true (and written down as the running one). Another copy is running: its work is
 /// handed over, its window brought forward, and false is returned (the caller exits).
 pub fn first_or_forward(files: &[PathBuf]) -> bool {
-    if claim(MUTEX_NAME) {
+    if claim(&instance_name()) {
         let _ = std::fs::write(pid_file(), std::process::id().to_string());
         // requests left by a copy that is gone must not open files later
         let _ = std::fs::remove_dir_all(requests_dir());

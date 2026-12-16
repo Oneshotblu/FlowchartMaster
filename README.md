@@ -34,7 +34,7 @@ Get the newest build from the [releases page](https://github.com/Oneshotblu/Flow
 
 | Asset | What it is |
 |---|---|
-| `FlowchartMaster-Setup-<version>.exe` | The installer. Double-click it — **no administrator rights** are needed. It copies the program to `%LOCALAPPDATA%\Programs\Flowchart Master`, adds Start-menu/desktop shortcuts, the `.orgm` file type and an entry in *Settings › Installed apps*; run over an older installation it upgrades it and keeps your projects and settings. |
+| `FlowchartMaster-Setup-<version>.exe` | The installer. Double-click it and choose **For all users** (default: `C:\Program Files\FlowchartMaster`, shortcuts in the common Start menu and public desktop, uninstall entry and `.orgm` file type for everyone; needs administrator rights — the setup says so and Windows asks you to confirm) or **Only for me** (`%LOCALAPPDATA%\Programs\FlowchartMaster`, everything in your own profile, **no administrator rights** ever needed). If you refuse the administrator prompt, the setup offers *Only for me* at once. It also adds the `.orgm` file type and an entry in *Settings › Installed apps*; run over an older installation it upgrades it and keeps your projects and settings. When the program ends up in a different folder than before (for example the old `%LOCALAPPDATA%\Programs\Flowchart Master` of versions 1.1 / 1.2.0), the old copy is removed — program files, shortcuts, uninstall entry and file type, never your settings, recent files, recovery files or documents; an all-users installation is only removed by a setup that has administrator rights. |
 | `FlowchartMaster-<version>-Portable.zip` | The portable build, no installation needed. Unzip it anywhere, keep your data next to it in `portable_data`, and run `FlowchartMaster-<version>.exe`. |
 
 Versions follow the semver number in `Cargo.toml` and grow with every release; the same version is shown in *Help › About*, in the installer and in the file names.
@@ -46,7 +46,7 @@ The program is one executable that also installs itself: a copy named `Flowchart
 - **Automatically**: about 4 s after start-up and then every 12 hours (also on *Help › Check for updates*) it asks GitHub for the newest published release of `Oneshotblu/FlowchartMaster` and compares its semver version with its own: a higher version wins. A release published without installers, or a repository without releases, is also searched for an uploaded Setup file. The check is plain HTTPS (`ureq`, pure-Rust TLS) and sends nothing but the request; the repository can be changed in *Tools › Settings › Updates*.
 - **Red "Update" button**: when a newer version is published, a red *Update* button appears at the top right; it downloads the installer into your Downloads folder and offers *Install now* (or *Skip this release*, which hides the button until a newer version appears).
 - **A setup file you drop in a folder** works too, for machines that are not allowed online: the update folder is the one you configured in *Tools › Settings › Updates* (local disk or a network share), otherwise the folder the program was installed from (`install.json`). A newer `FlowchartMaster-Setup-<version>.exe` found there is offered as *Install now / Later / Skip this release*.
-- Installing saves the work, closes the program and starts the new installer in update mode (`--install --update`), which upgrades in place and restarts the program.
+- Installing saves the work, closes the program and starts the new installer in update mode (`--install --update`), which upgrades in place (same mode and folder as the installation in use; an all-users installation asks for administrator rights again, and if you refuse, the update is cancelled and the installed program keeps working) and restarts the program. The old per-user folder of versions 1.1 / 1.2.0 moves to `%LOCALAPPDATA%\Programs\FlowchartMaster`.
 
 You can check what the updater would do without opening the window:
 
@@ -131,8 +131,8 @@ For development, `cargo run` starts a debug build; use `cargo run --release` for
 | Option | What it does |
 |---|---|
 | `FlowchartMaster [file]` | Open a project (`.orgm`), picture (PNG/JPG), SVG, PDF or CSV employee list. |
-| `--install [--update]` | Show the installer window (also when the file name contains "Setup"). |
-| `--uninstall` | Remove shortcuts, file type and the Installed-apps entry, then the program folder. |
+| `--install [--update]` | Show the installer window (also when the file name contains "Setup"). With `--update` it reinstalls in the mode and folder of the installation in use. |
+| `--uninstall` | Remove the program folder, shortcuts, file type and the Installed-apps entry of the installation this copy belongs to (all-users installations ask for administrator rights). Settings and documents stay. |
 | `--screenshot <file.png>` | Automated check: draw ~120 frames, save the window, exit. |
 | `--self-test <file.json>` | Automated check of editing, exports, reconstruction and shortcuts. |
 | `--export-samples <folder>` | Write the sample projects and their rendered pictures. |

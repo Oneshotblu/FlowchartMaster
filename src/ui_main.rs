@@ -1347,7 +1347,12 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title()));
+        // every viewport command wakes the window for another frame: send the title only when it changes
+        let title = self.title();
+        if title != self.shown_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.shown_title = title;
+        }
         // close handling: every modified tab is asked about, one after the other
         if ctx.input(|i| i.viewport().close_requested()) && self.mode == Mode::Normal && !self.allow_close && self.any_dirty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

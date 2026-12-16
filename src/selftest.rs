@@ -17,11 +17,52 @@ pub struct SelfTest {
     pub keys: Option<(usize, f32, Pos2)>,
     /// Tab drag tests: unique number of the dragged document, names of the pages before the drag.
     pub tabs: Option<(u64, Vec<String>)>,
+    /// `idle_memory`: the program left alone for a while (see `Idle`).
+    pub idle: Option<Idle>,
+}
+
+/// The program at rest: frames `from..to` with no input; memory at the start of that window and the
+/// frames in which the program itself (not this test) asked for another repaint.
+pub struct Idle {
+    pub from: u64,
+    pub to: u64,
+    pub mem0: Option<(u64, u64)>,
+    pub repaints: u32,
+    pub why: Vec<String>,
+}
+
+/// (private bytes, working set) of this process; None where Windows cannot tell.
+fn process_memory() -> Option<(u64, u64)> {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        #[repr(C)]
+        struct Counters {
+            cb: u32,
+            page_faults: u32,
+            peak_working_set: usize,
+            working_set: usize,
+            quota: [usize; 4],
+            pagefile: usize,
+            peak_pagefile: usize,
+            private: usize,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut c_void;
+            fn K32GetProcessMemoryInfo(process: *mut c_void, c: *mut Counters, cb: u32) -> i32;
+        }
+        let mut c = Counters { cb: std::mem::size_of::<Counters>() as u32, page_faults: 0, peak_working_set: 0, working_set: 0, quota: [0; 4], pagefile: 0, peak_pagefile: 0, private: 0 };
+        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) } != 0;
+        return ok.then_some((c.private as u64, c.working_set as u64));
+    }
+    #[cfg(not(windows))]
+    None
 }
 
 impl SelfTest {
     pub fn new() -> Self {
-        SelfTest { queue: Vec::new(), target: None, steps: Vec::new(), phase: 0, phase_frame: 0, keys: None, tabs: None }
+        SelfTest { queue: Vec::new(), target: None, steps: Vec::new(), phase: 0, phase_frame: 0, keys: None, tabs: None, idle: None }
     }
 }
 
@@ -140,6 +181,19 @@ pub fn after_frame(app: &mut App, ctx: &egui::Context) {
 fn run_selftest(app: &mut App, ctx: &egui::Context, out: &std::path::Path) {
     let frame = app.frame;
     let Some(mut st) = app.selftest.take() else { return };
+    if let Some(idle) = st.idle.as_mut() {
+        if frame >= idle.from && frame < idle.to {
+            idle.mem0 = idle.mem0.or_else(process_memory);
+            // causes of the previous pass that are not this test's own "keep drawing" request
+            let own: Vec<String> = ctx.repaint_causes().iter().filter(|c| !c.file.ends_with("selftest.rs")).map(|c| c.to_string()).collect();
+            if !own.is_empty() {
+                idle.repaints += 1;
+                if idle.why.len() < 3 && !idle.why.contains(&own[0]) {
+                    idle.why.push(own[0].clone());
+                }
+            }
+        }
+    }
     if std::env::var_os("ORGANIGRAM_TRACE").is_some() && st.phase <= 1 {
         if let Some((id, ..)) = st.target {
             let n = app.d().node(id).map(|n| (n.x, n.y)).unwrap_or_default();
@@ -405,7 +459,42 @@ fn run_selftest(app: &mut App, ctx: &egui::Context, out: &std::path::Path) {
             st.steps.push(step("pages_drag", ok, format!("dragged the first page tab with the mouse past the second: {:?} → {:?}, still the page being edited (page {}), one undo step ({} → {})", before, after, app.cur + 1, undo0, app.undo.len())));
             st.phase = 24;
         }
-        24 => {
+        24 if st.idle.is_none() => {
+            // leave the program alone, a block selected, and watch memory and repaints
+            app.notice = None;
+            app.editing = None;
+            if let Some(id) = app.d().nodes.first().map(|n| n.id) {
+                app.select_only(id);
+            }
+            st.idle = Some(Idle { from: frame + 60, to: frame + 360, mem0: None, repaints: 0, why: Vec::new() });
+        }
+        24 if st.idle.as_ref().map(|i| frame >= i.to).unwrap_or(true) => {
+            if let Some(idle) = st.idle.take() {
+                let frames = idle.to - idle.from;
+                let (grow_private, grow_ws, detail_mem) = match (idle.mem0, process_memory()) {
+                    (Some((p0, w0)), Some((p1, w1))) => {
+                        let mb = |b: u64| b as f64 / 1048576.0;
+                        (p1.saturating_sub(p0), w1.saturating_sub(w0), format!("private memory {:.1} → {:.1} MB, working set {:.1} → {:.1} MB", mb(p0), mb(p1), mb(w0), mb(w1)))
+                    }
+                    _ => (0, 0, "memory not readable here".into()),
+                };
+                // at rest the program must not draw again by itself, nor keep growing
+                let ok = idle.repaints <= (frames / 20) as u32 && grow_private < 6 * 1048576 && grow_ws < 12 * 1048576;
+                st.steps.push(step(
+                    "idle_memory",
+                    ok,
+                    format!(
+                        "left alone for {} frames with a block selected and {} tabs open: {}; the program asked for a new frame in {} of them{}; undo steps {}, pictures kept {}",
+                        frames,
+                        app.docs.len(),
+                        detail_mem,
+                        idle.repaints,
+                        if idle.why.is_empty() { String::new() } else { format!(" ({})", idle.why.join(" | ")) },
+                        app.undo.len(),
+                        app.textures.len()
+                    ),
+                ));
+            }
             let win = window_checks(app);
             st.steps.extend(win);
             let all = st.steps.iter().all(|s| s["passed"].as_bool().unwrap_or(false));
@@ -482,6 +571,9 @@ fn act(app: &mut App, ctx: &egui::Context, st: &mut SelfTest) {
     // 2b. update version comparison and installer file names
     let (upd_ok, upd_detail) = crate::update::selftest();
     st.steps.push(step("update", upd_ok, upd_detail));
+    // 2c. installation folders, old installation detection and what is removed (test folders only)
+    let (inst_ok, inst_detail) = crate::update::selftest_install(&std::env::temp_dir().join(format!("fm_install_selftest_{}", std::process::id())));
+    st.steps.push(step("install", inst_ok, inst_detail));
 
     // 3. export / save round trips
     let dir = std::env::temp_dir().join(format!("organigram_selftest_{}", std::process::id()));

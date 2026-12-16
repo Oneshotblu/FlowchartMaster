@@ -15,7 +15,6 @@ pub const APP_NAME: &str = "Flowchart Master";
 pub const EXE_NAME: &str = "FlowchartMaster.exe";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const VERSION_LABEL: &str = env!("CARGO_PKG_VERSION");
-const REG_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FlowchartMaster";
 
 /// File name of this build's installer.
 pub fn setup_file_name() -> String {
@@ -88,9 +87,168 @@ pub fn update_folder(setting: &str) -> Option<PathBuf> {
     v["source_folder"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from)
 }
 
-pub fn default_install_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Programs").join(APP_NAME)
+// ------------------------------------------------------------------ where the program lives
+
+/// Folder name inside "Program Files" and "Programs" (versions 1.1 and 1.2.0 used `APP_NAME`, with a space).
+pub const DIR_NAME: &str = "FlowchartMaster";
+const UNINSTALL_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FlowchartMaster";
+
+/// Who the installation is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scope {
+    /// Program Files, common Start menu, HKLM: needs administrator rights.
+    AllUsers,
+    /// The person's profile, HKCU: never needs administrator rights.
+    CurrentUser,
 }
+
+impl Scope {
+    fn hive(self) -> &'static str {
+        if self == Scope::AllUsers { "HKLM" } else { "HKCU" }
+    }
+    fn uninstall_key(self) -> String {
+        format!("{}\\{}", self.hive(), UNINSTALL_SUBKEY)
+    }
+    fn classes(self) -> String {
+        format!("{}\\Software\\Classes", self.hive())
+    }
+    fn arg(self) -> &'static str {
+        if self == Scope::AllUsers { "all" } else { "user" }
+    }
+    fn from_arg(s: &str) -> Option<Scope> {
+        match s {
+            "all" => Some(Scope::AllUsers),
+            "user" => Some(Scope::CurrentUser),
+            _ => None,
+        }
+    }
+}
+
+/// The Windows folders the installer works with (replaceable by test folders).
+#[derive(Clone, Debug)]
+pub struct Roots {
+    pub program_files: PathBuf,
+    pub local_programs: PathBuf,
+    pub start_menu_user: PathBuf,
+    pub start_menu_common: PathBuf,
+    pub desktop_user: PathBuf,
+    pub desktop_public: PathBuf,
+}
+
+impl Roots {
+    /// The real folders of this PC (the real "Program Files", whatever Explorer calls it).
+    pub fn real() -> Roots {
+        let env = |n: &str| std::env::var_os(n).map(PathBuf::from);
+        let profile = env("USERPROFILE").unwrap_or_else(std::env::temp_dir);
+        let start = "Microsoft\\Windows\\Start Menu\\Programs";
+        Roots {
+            program_files: env("ProgramW6432").or_else(|| env("ProgramFiles")).unwrap_or_else(|| PathBuf::from("C:\\Program Files")),
+            local_programs: env("LOCALAPPDATA").unwrap_or_else(|| profile.join("AppData\\Local")).join("Programs"),
+            start_menu_user: env("APPDATA").unwrap_or_else(|| profile.join("AppData\\Roaming")).join(start),
+            start_menu_common: env("ProgramData").unwrap_or_else(|| PathBuf::from("C:\\ProgramData")).join(start),
+            desktop_user: profile.join("Desktop"),
+            desktop_public: env("PUBLIC").unwrap_or_else(|| PathBuf::from("C:\\Users\\Public")).join("Desktop"),
+        }
+    }
+
+    /// Test folders under `base` (nothing real is touched).
+    pub fn under(base: &Path) -> Roots {
+        Roots {
+            program_files: base.join("Program Files"),
+            local_programs: base.join("Local\\Programs"),
+            start_menu_user: base.join("Roaming\\Start Menu"),
+            start_menu_common: base.join("ProgramData\\Start Menu"),
+            desktop_user: base.join("User\\Desktop"),
+            desktop_public: base.join("Public\\Desktop"),
+        }
+    }
+
+    /// Standard folder for each mode.
+    pub fn install_dir(&self, scope: Scope) -> PathBuf {
+        match scope {
+            Scope::AllUsers => self.program_files.join(DIR_NAME),
+            Scope::CurrentUser => self.local_programs.join(DIR_NAME),
+        }
+    }
+
+    /// Where versions 1.1 / 1.2.0 installed (name with a space).
+    pub fn legacy_dir(&self) -> PathBuf {
+        self.local_programs.join(APP_NAME)
+    }
+
+    fn start_link(&self, scope: Scope) -> PathBuf {
+        let base = if scope == Scope::AllUsers { &self.start_menu_common } else { &self.start_menu_user };
+        base.join(format!("{}.lnk", APP_NAME))
+    }
+
+    fn desktop_link(&self, scope: Scope) -> PathBuf {
+        let base = if scope == Scope::AllUsers { &self.desktop_public } else { &self.desktop_user };
+        base.join(format!("{}.lnk", APP_NAME))
+    }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| p.display().to_string().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    norm(a) == norm(b)
+}
+
+/// An installation found on this PC.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Install {
+    pub dir: PathBuf,
+    pub scope: Scope,
+    pub version: String,
+}
+
+/// Installations found, in this order: registry of the person, registry of the PC
+/// (`reg` = what those two entries say: InstallLocation and DisplayVersion), then the
+/// standard folders. Only folders that really hold the program count.
+pub fn find_installs(roots: &Roots, reg: [Option<(PathBuf, String)>; 2]) -> Vec<Install> {
+    let [user, all] = reg;
+    let mut cands: Vec<(PathBuf, Scope, String)> = Vec::new();
+    if let Some((d, v)) = user {
+        cands.push((d, Scope::CurrentUser, v));
+    }
+    if let Some((d, v)) = all {
+        cands.push((d, Scope::AllUsers, v));
+    }
+    cands.push((roots.install_dir(Scope::CurrentUser), Scope::CurrentUser, String::new()));
+    cands.push((roots.install_dir(Scope::AllUsers), Scope::AllUsers, String::new()));
+    cands.push((roots.legacy_dir(), Scope::CurrentUser, String::new()));
+    let mut out: Vec<Install> = Vec::new();
+    for (dir, scope, v) in cands {
+        if !dir.join(EXE_NAME).is_file() || out.iter().any(|i| same_path(&i.dir, &dir)) {
+            continue;
+        }
+        let version = if v.is_empty() {
+            std::fs::read_to_string(dir.join("install.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|j| j["version"].as_str().map(|s| s.to_string()))
+                .unwrap_or_default()
+        } else {
+            v
+        };
+        out.push(Install { dir, scope, version });
+    }
+    out
+}
+
+/// Installations of this PC right now (reads the real registry, changes nothing).
+pub fn current_installs(roots: &Roots) -> Vec<Install> {
+    let read = |s: Scope| reg_query(&s.uninstall_key(), "InstallLocation").map(|d| (PathBuf::from(d), reg_query(&s.uninstall_key(), "DisplayVersion").unwrap_or_default()));
+    find_installs(roots, [read(Scope::CurrentUser), read(Scope::AllUsers)])
+}
+
+/// Update mode: same mode and folder as the installation in use. The folder of
+/// versions 1.1 / 1.2.0 becomes the new standard one; a folder the person chose is kept.
+pub fn update_target(installs: &[Install], roots: &Roots) -> Option<(Scope, PathBuf)> {
+    let i = installs.first()?;
+    let dir = if same_path(&i.dir, &roots.legacy_dir()) { roots.install_dir(i.scope) } else { i.dir.clone() };
+    Some((i.scope, dir))
+}
+
+// ------------------------------------------------------------------ system helpers
 
 fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(windows)]
@@ -101,7 +259,7 @@ fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
     cmd
 }
 
-fn reg_add(key: &str, name: Option<&str>, kind: &str, data: &str) {
+fn reg_add(key: &str, name: Option<&str>, kind: &str, data: &str) -> bool {
     let mut c = std::process::Command::new("reg");
     c.arg("add").arg(key);
     match name {
@@ -109,12 +267,12 @@ fn reg_add(key: &str, name: Option<&str>, kind: &str, data: &str) {
         None => c.arg("/ve"),
     };
     c.arg("/t").arg(kind).arg("/d").arg(data).arg("/f");
-    let _ = hidden(&mut c).output();
+    hidden(&mut c).output().map(|o| o.status.success()).unwrap_or(false)
 }
 
-fn reg_query(name: &str) -> Option<String> {
+fn reg_query(key: &str, name: &str) -> Option<String> {
     let mut c = std::process::Command::new("reg");
-    c.args(["query", REG_KEY, "/v", name]);
+    c.args(["query", key, "/v", name]);
     let out = hidden(&mut c).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     for line in text.lines() {
@@ -129,11 +287,37 @@ fn reg_query(name: &str) -> Option<String> {
     None
 }
 
-/// The installed copy, if any: (folder, 0, version).
-pub fn installed() -> Option<(PathBuf, u32, String)> {
-    let dir = reg_query("InstallLocation")?;
-    let ver = reg_query("DisplayVersion").unwrap_or_default();
-    Some((PathBuf::from(dir), 0, ver))
+/// True when this process has administrator rights (the key is readable only then).
+pub fn is_elevated() -> bool {
+    let mut c = std::process::Command::new("reg");
+    c.args(["query", "HKU\\S-1-5-19"]);
+    hidden(&mut c).output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+fn quote_arg(a: &str) -> String {
+    if !a.is_empty() && !a.contains([' ', '\t', '"']) {
+        return a.to_string();
+    }
+    format!("\"{}\"", a.replace('"', "\\\""))
+}
+
+/// Start this program again with administrator rights (Windows asks the person to confirm).
+/// False when the person says no or has no such rights.
+#[cfg(windows)]
+pub fn relaunch_elevated(args: &[String]) -> bool {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let params = args.iter().map(|a| quote_arg(a)).collect::<Vec<_>>().join(" ");
+    let r = unsafe { ShellExecuteW(HWND::default(), w!("runas"), &HSTRING::from(exe.as_os_str()), &HSTRING::from(params), PCWSTR::null(), SW_SHOWNORMAL) };
+    (r.0 as isize) > 32
+}
+
+#[cfg(not(windows))]
+pub fn relaunch_elevated(_args: &[String]) -> bool {
+    false
 }
 
 fn ps_quote(p: &Path) -> String {
@@ -141,6 +325,9 @@ fn ps_quote(p: &Path) -> String {
 }
 
 fn shortcut(lnk: &Path, target: &Path) {
+    if let Some(parent) = lnk.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let script = format!(
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut({});$s.TargetPath={};$s.WorkingDirectory={};$s.IconLocation={};$s.Description='{}';$s.Save()",
         ps_quote(lnk),
@@ -154,24 +341,154 @@ fn shortcut(lnk: &Path, target: &Path) {
     let _ = hidden(&mut c).output();
 }
 
-fn start_menu_link() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Microsoft\\Windows\\Start Menu\\Programs").join(format!("{}.lnk", APP_NAME)))
+/// Start the program; a setup running with administrator rights lets Explorer do it so the program does not inherit them.
+fn launch_program(exe: &Path, elevated: bool) {
+    let _ = if elevated { std::process::Command::new("explorer").arg(exe).spawn() } else { std::process::Command::new(exe).spawn() };
 }
 
-fn desktop_link() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join("Desktop").join(format!("{}.lnk", APP_NAME)))
+// ------------------------------------------------------------------ what to remove
+
+/// Sample files written by setup (`<key>_en|it.orgm|png`): only these are removed from `samples`.
+fn is_setup_sample(name: &str) -> bool {
+    let low = name.to_lowercase();
+    ["_en.orgm", "_it.orgm", "_en.png", "_it.png"].iter().any(|suf| low.strip_suffix(suf).map(|k| crate::samples::TEMPLATES.iter().any(|t| t.key == k)).unwrap_or(false))
 }
+
+/// What removing an installation deletes. Never settings, recent files, recovery or documents.
+#[derive(Debug, Default)]
+pub struct Cleanup {
+    pub files: Vec<PathBuf>,
+    pub links: Vec<PathBuf>,
+    /// Removed only when empty (deepest first): a folder with the person's own files stays.
+    pub dirs: Vec<PathBuf>,
+    pub reg_keys: Vec<String>,
+}
+
+/// Plan the removal of `old`. `keep_links` are the shortcuts the new installation just made;
+/// `keep_registry` is true when the new installation shares the old one's registry keys.
+pub fn plan_cleanup(old: &Install, roots: &Roots, keep_links: &[PathBuf], keep_registry: bool) -> Cleanup {
+    let mut c = Cleanup::default();
+    for n in [EXE_NAME, "USER_GUIDE.md", "install.json"] {
+        let p = old.dir.join(n);
+        if p.is_file() {
+            c.files.push(p);
+        }
+    }
+    let samples = old.dir.join("samples");
+    if let Ok(rd) = std::fs::read_dir(&samples) {
+        for f in rd.flatten() {
+            if f.path().is_file() && is_setup_sample(&f.file_name().to_string_lossy()) {
+                c.files.push(f.path());
+            }
+        }
+    }
+    for l in [roots.start_link(old.scope), roots.desktop_link(old.scope)] {
+        if l.is_file() && !keep_links.iter().any(|k| same_path(k, &l)) {
+            c.links.push(l);
+        }
+    }
+    c.dirs = vec![samples, old.dir.clone()];
+    if !keep_registry {
+        let classes = old.scope.classes();
+        c.reg_keys = vec![old.scope.uninstall_key(), format!("{}\\FlowchartMaster.Project", classes), format!("{}\\.orgm", classes)];
+    }
+    c
+}
+
+/// Delete the files and shortcuts, then the folders that are empty. Returns what could not be deleted (in use).
+pub fn apply_files(c: &Cleanup) -> Vec<PathBuf> {
+    let mut left = Vec::new();
+    for f in c.files.iter().chain(&c.links) {
+        if f.exists() && std::fs::remove_file(f).is_err() {
+            left.push(f.clone());
+        }
+    }
+    for d in &c.dirs {
+        let _ = std::fs::remove_dir(d); // fails (and leaves it) when not empty
+    }
+    left
+}
+
+fn apply_registry(c: &Cleanup) {
+    for key in &c.reg_keys {
+        let mut cmd = std::process::Command::new("reg");
+        cmd.args(["delete", key, "/f"]);
+        let _ = hidden(&mut cmd).output();
+    }
+}
+
+/// Files still in use (the running program): a hidden `cmd` retries for ~20 s after this process ends, then removes the empty folders.
+fn schedule_removal(files: &[PathBuf], dirs: &[PathBuf]) {
+    let mut parts: Vec<String> = files
+        .iter()
+        .map(|f| format!("(for /l %i in (1,1,20) do @if exist \"{0}\" (del /f /q \"{0}\" >nul 2>&1 & ping -n 2 127.0.0.1 >nul))", f.display()))
+        .collect();
+    parts.extend(dirs.iter().map(|d| format!("rmdir \"{}\" >nul 2>&1", d.display())));
+    let mut c = std::process::Command::new("cmd");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.raw_arg(format!("/c {}", parts.join(" & ")));
+    }
+    let _ = hidden(&mut c).spawn();
+}
+
+fn describe_scope(it: bool, s: Scope) -> &'static str {
+    match (s, it) {
+        (Scope::AllUsers, true) => "per tutti gli utenti",
+        (Scope::AllUsers, false) => "for all users",
+        (Scope::CurrentUser, true) => "solo per te",
+        (Scope::CurrentUser, false) => "for you only",
+    }
+}
+
+/// Remove the installations that are not the new one. An all-users installation is left alone (and reported) without administrator rights.
+fn remove_old(old: &[Install], new_dir: &Path, new_scope: Scope, roots: &Roots, links: &[PathBuf], elevated: bool) -> Vec<String> {
+    let it = crate::i18n::is_italian();
+    let mut notes = Vec::new();
+    for o in old.iter().filter(|o| !same_path(&o.dir, new_dir)) {
+        let (d, w) = (o.dir.display(), describe_scope(it, o.scope));
+        if o.scope == Scope::AllUsers && !elevated {
+            notes.push(if it {
+                format!("L'installazione precedente ({}) in {} non è stata toccata: servono i diritti di amministratore.", w, d)
+            } else {
+                format!("The previous installation ({}) in {} was not touched: it needs administrator rights.", w, d)
+            });
+            continue;
+        }
+        let plan = plan_cleanup(o, roots, links, o.scope == new_scope);
+        let left = apply_files(&plan);
+        apply_registry(&plan);
+        if !left.is_empty() {
+            schedule_removal(&left, &plan.dirs);
+        }
+        notes.push(if it { format!("Installazione precedente ({}) rimossa da {}.", w, d) } else { format!("Previous installation ({}) removed from {}.", w, d) });
+    }
+    notes
+}
+
+// ------------------------------------------------------------------ install and uninstall
 
 pub struct InstallOptions {
     pub dir: PathBuf,
+    pub scope: Scope,
     pub desktop: bool,
     pub start_menu: bool,
 }
 
 /// Copy this program into `dir` (waiting for a running copy to close), add the
 /// guide and samples, shortcuts, the .orgm file type and the Windows
-/// "Installed apps" entry with the version.
-pub fn install(o: &InstallOptions) -> Result<PathBuf, String> {
+/// "Installed apps" entry with the version, all in the registry and folders of
+/// the chosen mode; then remove the previous installation if it was elsewhere.
+/// Returns the program and notes for the person.
+pub fn install(o: &InstallOptions) -> Result<(PathBuf, Vec<String>), String> {
+    let it = crate::i18n::is_italian();
+    let elevated = is_elevated();
+    if o.scope == Scope::AllUsers && !elevated {
+        return Err(if it { "servono i diritti di amministratore".into() } else { "administrator rights are needed".into() });
+    }
+    let roots = Roots::real();
+    let old = current_installs(&roots); // before the registry is rewritten
     let src = std::env::current_exe().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&o.dir).map_err(|e| format!("{}: {}", o.dir.display(), e))?;
     let target = o.dir.join(EXE_NAME);
@@ -202,64 +519,86 @@ pub fn install(o: &InstallOptions) -> Result<PathBuf, String> {
     let info = serde_json::json!({
         "product": APP_NAME,
         "version": VERSION,
+        "scope": o.scope.arg(),
         "source_folder": source_folder,
     });
     let _ = std::fs::write(o.dir.join("install.json"), serde_json::to_string_pretty(&info).unwrap_or_default());
+    let mut links = Vec::new();
     if o.start_menu {
-        if let Some(l) = start_menu_link() {
-            shortcut(&l, &target);
-        }
+        let l = roots.start_link(o.scope);
+        shortcut(&l, &target);
+        links.push(l);
     }
     if o.desktop {
-        if let Some(l) = desktop_link() {
-            shortcut(&l, &target);
-        }
+        let l = roots.desktop_link(o.scope);
+        shortcut(&l, &target);
+        links.push(l);
     }
     let exe = target.display().to_string();
-    reg_add(REG_KEY, Some("DisplayName"), "REG_SZ", APP_NAME);
-    reg_add(REG_KEY, Some("DisplayVersion"), "REG_SZ", VERSION_LABEL);
-    reg_add(REG_KEY, Some("Publisher"), "REG_SZ", APP_NAME);
-    reg_add(REG_KEY, Some("InstallLocation"), "REG_SZ", &o.dir.display().to_string());
-    reg_add(REG_KEY, Some("DisplayIcon"), "REG_SZ", &format!("{},0", exe));
-    reg_add(REG_KEY, Some("UninstallString"), "REG_SZ", &format!("\"{}\" --uninstall", exe));
-    reg_add(REG_KEY, Some("NoModify"), "REG_DWORD", "1");
-    reg_add(REG_KEY, Some("NoRepair"), "REG_DWORD", "1");
-    reg_add("HKCU\\Software\\Classes\\.orgm", None, "REG_SZ", "FlowchartMaster.Project");
-    reg_add("HKCU\\Software\\Classes\\FlowchartMaster.Project", None, "REG_SZ", "Flowchart Master project");
-    reg_add("HKCU\\Software\\Classes\\FlowchartMaster.Project\\DefaultIcon", None, "REG_SZ", &format!("{},0", exe));
-    reg_add("HKCU\\Software\\Classes\\FlowchartMaster.Project\\shell\\open\\command", None, "REG_SZ", &format!("\"{}\" \"%1\"", exe));
-    Ok(target)
+    let (uninst, classes) = (o.scope.uninstall_key(), o.scope.classes());
+    let mut ok = reg_add(&uninst, Some("DisplayName"), "REG_SZ", APP_NAME);
+    ok &= reg_add(&uninst, Some("DisplayVersion"), "REG_SZ", VERSION_LABEL);
+    ok &= reg_add(&uninst, Some("Publisher"), "REG_SZ", APP_NAME);
+    ok &= reg_add(&uninst, Some("InstallLocation"), "REG_SZ", &o.dir.display().to_string());
+    ok &= reg_add(&uninst, Some("DisplayIcon"), "REG_SZ", &format!("{},0", exe));
+    ok &= reg_add(&uninst, Some("UninstallString"), "REG_SZ", &format!("\"{}\" --uninstall", exe));
+    ok &= reg_add(&uninst, Some("NoModify"), "REG_DWORD", "1");
+    ok &= reg_add(&uninst, Some("NoRepair"), "REG_DWORD", "1");
+    ok &= reg_add(&format!("{}\\.orgm", classes), None, "REG_SZ", "FlowchartMaster.Project");
+    ok &= reg_add(&format!("{}\\FlowchartMaster.Project", classes), None, "REG_SZ", "Flowchart Master project");
+    ok &= reg_add(&format!("{}\\FlowchartMaster.Project\\DefaultIcon", classes), None, "REG_SZ", &format!("{},0", exe));
+    ok &= reg_add(&format!("{}\\FlowchartMaster.Project\\shell\\open\\command", classes), None, "REG_SZ", &format!("\"{}\" \"%1\"", exe));
+    if !ok {
+        return Err(if it { "il registro di Windows non si è lasciato scrivere".into() } else { "Windows would not let the registry be written".into() });
+    }
+    Ok((target, remove_old(&old, &o.dir, o.scope, &roots, &links, elevated)))
 }
 
-/// `--uninstall`: remove shortcuts, file type and the Installed-apps entry,
-/// then delete the program folder once this copy has closed.
+/// `--uninstall`: remove the program, shortcuts, file type and the Installed-apps
+/// entry of the installation this copy belongs to (asking for administrator rights
+/// when it is an all-users one). Settings and documents are never touched.
 pub fn uninstall() {
     let it = crate::util::system_is_italian();
-    let dir = installed().map(|i| i.0).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())));
-    let ok = rfd::MessageDialog::new()
-        .set_title(APP_NAME)
-        .set_description(if it { "Disinstallare Flowchart Master? I tuoi file di progetto non vengono toccati." } else { "Uninstall Flowchart Master? Your project files are not touched." })
-        .set_buttons(rfd::MessageButtons::YesNo)
-        .show();
-    if ok != rfd::MessageDialogResult::Yes {
+    let args: Vec<String> = std::env::args().collect();
+    let roots = Roots::real();
+    let installs = current_installs(&roots);
+    let here = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf()));
+    let Some(inst) = installs.iter().find(|i| here.as_deref().map(|h| same_path(h, &i.dir)).unwrap_or(false)).or(installs.first()).cloned() else {
+        rfd::MessageDialog::new()
+            .set_title(APP_NAME)
+            .set_description(if it { "Flowchart Master non risulta installato su questo PC." } else { "Flowchart Master is not installed on this PC." })
+            .show();
+        return;
+    };
+    let needs_admin = inst.scope == Scope::AllUsers && !is_elevated();
+    if !args.iter().any(|a| a == "--yes") {
+        let mut text = if it { "Disinstallare Flowchart Master? I tuoi file di progetto non vengono toccati.".to_string() } else { "Uninstall Flowchart Master? Your project files are not touched.".to_string() };
+        if needs_admin {
+            text.push_str(if it { "\n\nServono i diritti di amministratore: Windows chiederà conferma." } else { "\n\nAdministrator rights are needed: Windows will ask you to confirm." });
+        }
+        let ok = rfd::MessageDialog::new().set_title(APP_NAME).set_description(text).set_buttons(rfd::MessageButtons::YesNo).show();
+        if ok != rfd::MessageDialogResult::Yes {
+            return;
+        }
+    }
+    if needs_admin {
+        if !relaunch_elevated(&["--uninstall".to_string(), "--yes".to_string()]) {
+            rfd::MessageDialog::new()
+                .set_title(APP_NAME)
+                .set_description(if it {
+                    "Disinstallazione annullata: per rimuovere l'installazione per tutti gli utenti servono i diritti di amministratore. Flowchart Master resta installato."
+                } else {
+                    "Uninstall cancelled: removing the all-users installation needs administrator rights. Flowchart Master stays installed."
+                })
+                .show();
+        }
         return;
     }
-    for l in [start_menu_link(), desktop_link()].into_iter().flatten() {
-        let _ = std::fs::remove_file(l);
-    }
-    for key in [REG_KEY, "HKCU\\Software\\Classes\\FlowchartMaster.Project", "HKCU\\Software\\Classes\\.orgm"] {
-        let mut c = std::process::Command::new("reg");
-        c.args(["delete", key, "/f"]);
-        let _ = hidden(&mut c).output();
-    }
-    if let Some(d) = dir.filter(|d| d.join(EXE_NAME).is_file()) {
-        let mut c = std::process::Command::new("cmd");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            c.raw_arg(format!("/c timeout /t 3 /nobreak >nul & rmdir /s /q \"{}\"", d.display()));
-        }
-        let _ = hidden(&mut c).spawn();
+    let plan = plan_cleanup(&inst, &roots, &[], false);
+    let left = apply_files(&plan);
+    apply_registry(&plan);
+    if !left.is_empty() {
+        schedule_removal(&left, &plan.dirs);
     }
 }
 
@@ -865,19 +1204,81 @@ pub fn selftest() -> (bool, String) {
 
 // ------------------------------------------------------------------ installer window
 
+/// Choices passed on the command line, so the copy started with administrator rights does what the person chose.
+#[derive(Default, Debug, PartialEq)]
+struct SetupArgs {
+    scope: Option<Scope>,
+    dir: Option<String>,
+    desktop: Option<bool>,
+    start_menu: Option<bool>,
+    launch: Option<bool>,
+    /// Install at once, without waiting for a click.
+    run_now: bool,
+    update: bool,
+}
+
+impl SetupArgs {
+    fn parse(args: &[String]) -> SetupArgs {
+        let val = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).map(|s| s.as_str());
+        let flag = |n: &str| val(n).map(|v| v == "1");
+        SetupArgs {
+            scope: val("--scope").and_then(Scope::from_arg),
+            dir: val("--dir").filter(|d| !d.is_empty()).map(|d| d.to_string()),
+            desktop: flag("--desktop"),
+            start_menu: flag("--start-menu"),
+            launch: flag("--launch"),
+            run_now: args.iter().any(|a| a == "--run-now"),
+            update: args.iter().any(|a| a == "--update"),
+        }
+    }
+
+    fn to_args(&self) -> Vec<String> {
+        let mut v = vec!["--install".to_string()];
+        if self.update {
+            v.push("--update".into());
+        }
+        if self.run_now {
+            v.push("--run-now".into());
+        }
+        if let Some(s) = self.scope {
+            v.extend(["--scope".to_string(), s.arg().to_string()]);
+        }
+        if let Some(d) = &self.dir {
+            v.extend(["--dir".to_string(), d.trim_end_matches('\\').to_string()]);
+        }
+        for (n, b) in [("--desktop", self.desktop), ("--start-menu", self.start_menu), ("--launch", self.launch)] {
+            if let Some(b) = b {
+                v.extend([n.to_string(), (if b { "1" } else { "0" }).to_string()]);
+            }
+        }
+        v
+    }
+}
+
 enum Phase {
     Ready,
+    /// A few frames with the notice on screen, then Windows is asked for administrator rights.
+    Elevating(u64),
+    /// Administrator rights refused (or not available).
+    Declined,
     Done(Result<PathBuf, String>),
 }
 
 pub struct SetupApp {
+    scope: Scope,
     dir: String,
     desktop: bool,
     start_menu: bool,
     launch: bool,
-    installed: Option<(PathBuf, u32, String)>,
-    auto: bool,
+    roots: Roots,
+    installs: Vec<Install>,
+    elevated: bool,
+    /// `--update`: same mode and folder as the installation in use.
+    update: bool,
+    run_now: bool,
     phase: Phase,
+    notes: Vec<String>,
+    close: bool,
     frame: u64,
     shot: Option<PathBuf>,
 }
@@ -887,24 +1288,79 @@ impl SetupApp {
         crate::fonts::install(&cc.egui_ctx);
         crate::fonts::apply_ui_theme(&cc.egui_ctx, if shot.is_some() { "light" } else { "system" });
         crate::i18n::set_italian(crate::util::system_is_italian());
-        let installed = installed();
-        let dir = installed.as_ref().map(|i| i.0.clone()).unwrap_or_else(default_install_dir);
+        let args: Vec<String> = std::env::args().collect();
+        let cli = SetupArgs::parse(&args);
+        let roots = Roots::real();
+        let installs = current_installs(&roots);
+        let (mut scope, mut dir) = (Scope::AllUsers, roots.install_dir(Scope::AllUsers));
+        if auto_update {
+            if let Some((s, d)) = update_target(&installs, &roots) {
+                (scope, dir) = (s, d);
+            }
+        }
+        if let Some(s) = cli.scope {
+            (scope, dir) = (s, roots.install_dir(s));
+        }
+        if let Some(d) = &cli.dir {
+            dir = PathBuf::from(d);
+        }
+        // keep a desktop shortcut the person already has
+        let had_desktop = installs.iter().any(|i| roots.desktop_link(i.scope).is_file());
         SetupApp {
+            scope,
             dir: dir.display().to_string(),
-            desktop: installed.is_none(),
-            start_menu: true,
-            launch: true,
-            installed,
-            auto: auto_update,
+            desktop: cli.desktop.unwrap_or(installs.is_empty() || had_desktop),
+            start_menu: cli.start_menu.unwrap_or(true),
+            launch: cli.launch.unwrap_or(true),
+            roots,
+            installs,
+            elevated: is_elevated(),
+            update: auto_update,
+            run_now: auto_update || cli.run_now,
             phase: Phase::Ready,
+            notes: Vec::new(),
+            close: false,
             frame: 0,
             shot,
         }
     }
 
-    fn run(&mut self) {
-        let o = InstallOptions { dir: PathBuf::from(&self.dir), desktop: self.desktop, start_menu: self.start_menu };
-        self.phase = Phase::Done(install(&o));
+    /// Install now, or first ask for administrator rights when the chosen mode needs them.
+    fn start(&mut self) {
+        if self.scope == Scope::AllUsers && !self.elevated {
+            self.phase = Phase::Elevating(self.frame);
+            return;
+        }
+        let o = InstallOptions { dir: PathBuf::from(self.dir.trim()), scope: self.scope, desktop: self.desktop, start_menu: self.start_menu };
+        self.phase = Phase::Done(match install(&o) {
+            Ok((exe, notes)) => {
+                self.notes = notes;
+                if self.launch || self.update {
+                    launch_program(&exe, self.elevated);
+                    self.close = true;
+                }
+                Ok(exe)
+            }
+            Err(e) => Err(e),
+        });
+    }
+
+    /// Start this setup again with administrator rights and the same choices; this window closes.
+    fn elevate(&mut self) {
+        let a = SetupArgs {
+            scope: Some(self.scope),
+            dir: Some(self.dir.trim().to_string()),
+            desktop: Some(self.desktop),
+            start_menu: Some(self.start_menu),
+            launch: Some(self.launch),
+            run_now: true,
+            update: self.update,
+        };
+        if relaunch_elevated(&a.to_args()) {
+            self.close = true;
+        } else {
+            self.phase = Phase::Declined;
+        }
     }
 }
 
@@ -912,13 +1368,19 @@ impl eframe::App for SetupApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame += 1;
         let it = crate::i18n::is_italian();
-        if self.auto && self.frame == 3 && matches!(self.phase, Phase::Ready) {
-            self.run();
-            if let Phase::Done(Ok(exe)) = &self.phase {
-                let _ = std::process::Command::new(exe).spawn();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+        if self.frame == 1 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(640.0, 580.0)));
         }
+        if self.run_now && self.frame == 3 && matches!(self.phase, Phase::Ready) {
+            self.start();
+        }
+        if let Phase::Elevating(since) = self.phase {
+            if self.frame >= since + 3 {
+                self.elevate();
+            }
+            ctx.request_repaint();
+        }
+        let orange = egui::Color32::from_rgb(200, 110, 20);
         egui::TopBottomPanel::top("head").show(ctx, |ui| {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -934,35 +1396,87 @@ impl eframe::App for SetupApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             match &self.phase {
                 Phase::Ready => {
-                    if let Some((d, _rel, ver)) = &self.installed {
-                        let inst_newer = is_newer_version(ver, VERSION);
-                        let this_newer = is_newer_version(VERSION, ver);
-                        let msg = if inst_newer {
+                    let target = PathBuf::from(self.dir.trim());
+                    if let Some(first) = self.installs.first() {
+                        let (ver, d) = (&first.version, first.dir.display());
+                        let who = describe_scope(it, first.scope);
+                        let msg = if is_newer_version(ver, VERSION) {
                             if it {
-                                format!("È già installata una versione più recente ({}) in {}. Puoi comunque installare questa.", ver, d.display())
+                                format!("È già installata una versione più recente ({}) in {} ({}). Puoi comunque installare questa.", ver, d, who)
                             } else {
-                                format!("A newer version ({}) is already installed in {}. You can still install this one.", ver, d.display())
+                                format!("A newer version ({}) is already installed in {} ({}). You can still install this one.", ver, d, who)
                             }
-                        } else if !this_newer && !version_parts(ver).is_empty() {
+                        } else if !same_path(&first.dir, &target) {
+                            // moving elsewhere: the lines below say what happens to this installation
+                            if it { format!("È già installata la versione {} in {} ({}).", ver, d, who) } else { format!("Version {} is already installed in {} ({}).", ver, d, who) }
+                        } else if !is_newer_version(VERSION, ver) && !version_parts(ver).is_empty() {
                             if it {
-                                format!("Questa versione è già installata in {}: verrà reinstallata.", d.display())
+                                format!("Questa versione è già installata in {} ({}): verrà reinstallata.", d, who)
                             } else {
-                                format!("This version is already installed in {}: it will be reinstalled.", d.display())
+                                format!("This version is already installed in {} ({}): it will be reinstalled.", d, who)
                             }
                         } else if it {
-                            format!("Aggiornamento: la versione installata ({}) in {} verrà sostituita. I tuoi progetti e le impostazioni restano.", ver, d.display())
+                            format!("Aggiornamento: la versione installata ({}) in {} ({}) verrà sostituita. I tuoi progetti e le impostazioni restano.", ver, d, who)
                         } else {
-                            format!("Update: the installed version ({}) in {} will be replaced. Your projects and settings stay.", ver, d.display())
+                            format!("Update: the installed version ({}) in {} ({}) will be replaced. Your projects and settings stay.", ver, d, who)
                         };
                         ui.label(egui::RichText::new(msg).strong());
+                        for o in self.installs.iter().filter(|o| !same_path(&o.dir, &target)) {
+                            let can = o.scope != Scope::AllUsers || self.elevated || self.scope == Scope::AllUsers;
+                            let (d, who) = (o.dir.display(), describe_scope(it, o.scope));
+                            let line = match (can, it) {
+                                (true, true) => format!("La versione in {} ({}) verrà rimossa dopo l'installazione; progetti e impostazioni restano.", d, who),
+                                (true, false) => format!("The version in {} ({}) is removed after installing; your projects and settings stay.", d, who),
+                                (false, true) => format!("L'installazione in {} ({}) non verrà toccata: servono i diritti di amministratore.", d, who),
+                                (false, false) => format!("The installation in {} ({}) will not be touched: it needs administrator rights.", d, who),
+                            };
+                            ui.label(egui::RichText::new(line).small().color(if can { egui::Color32::GRAY } else { orange }));
+                        }
                         ui.add_space(6.0);
                     }
+                    ui.label(egui::RichText::new(if it { "Per chi installare" } else { "Who is it for" }).strong());
+                    let before = self.scope;
+                    ui.radio_value(&mut self.scope, Scope::AllUsers, if it { "Per tutti gli utenti (consigliato)" } else { "For all users (recommended)" });
+                    ui.indent("all-users", |ui| {
+                        ui.label(
+                            egui::RichText::new(if it {
+                                "Nella cartella Programmi di Windows: il programma è disponibile a tutti gli utenti di questo PC, con collegamenti nel menu Start comune e apertura dei file .orgm per tutti. Richiede i diritti di amministratore."
+                            } else {
+                                "In the Windows Program Files folder: available to every user of this PC, with shortcuts in the common Start menu and .orgm files opening for everyone. Needs administrator rights."
+                            })
+                            .small()
+                            .weak(),
+                        );
+                        if !self.elevated {
+                            ui.label(
+                                egui::RichText::new(if it { "Servono i diritti di amministratore: Windows chiederà conferma." } else { "Administrator rights are needed: Windows will ask you to confirm." })
+                                    .small()
+                                    .color(orange),
+                            );
+                        }
+                    });
+                    ui.radio_value(&mut self.scope, Scope::CurrentUser, if it { "Solo per me" } else { "Only for me" });
+                    ui.indent("current-user", |ui| {
+                        ui.label(
+                            egui::RichText::new(if it {
+                                "Nel tuo profilo utente: collegamenti e apertura dei file .orgm solo per te. Non richiede i diritti di amministratore."
+                            } else {
+                                "In your user profile: shortcuts and .orgm files opening only for you. No administrator rights needed."
+                            })
+                            .small()
+                            .weak(),
+                        );
+                    });
+                    if self.scope != before && same_path(Path::new(self.dir.trim()), &self.roots.install_dir(before)) {
+                        self.dir = self.roots.install_dir(self.scope).display().to_string();
+                    }
+                    ui.add_space(6.0);
                     ui.label(if it { "Cartella di installazione" } else { "Install folder" });
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut self.dir).desired_width(400.0));
                         if ui.button(if it { "Sfoglia…" } else { "Browse…" }).clicked() {
                             if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                                self.dir = p.join(APP_NAME).display().to_string();
+                                self.dir = p.join(DIR_NAME).display().to_string();
                             }
                         }
                     });
@@ -973,9 +1487,9 @@ impl eframe::App for SetupApp {
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(if it {
-                            "Nessun diritto di amministratore, nessuna connessione internet. Gli aggiornamenti futuri vengono cercati nella cartella da cui avvii questa installazione (modificabile nelle Impostazioni)."
+                            "Gli aggiornamenti futuri vengono cercati su GitHub (se attivo nelle Impostazioni) e nella cartella da cui avvii questa installazione (modificabile nelle Impostazioni)."
                         } else {
-                            "No administrator rights, no internet connection. Future updates are looked for in the folder you run this setup from (changeable in Settings)."
+                            "Future updates are looked for on GitHub (if enabled in Settings) and in the folder you run this setup from (changeable in Settings)."
                         })
                         .small()
                         .weak(),
@@ -983,30 +1497,66 @@ impl eframe::App for SetupApp {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.add(egui::Button::new(egui::RichText::new(if it { "Installa" } else { "Install" }).strong()).min_size(egui::vec2(110.0, 30.0))).clicked() {
-                            self.run();
-                            if let Phase::Done(Ok(exe)) = &self.phase {
-                                if self.launch {
-                                    let _ = std::process::Command::new(exe).spawn();
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                }
-                            }
+                            self.start();
                         }
                         if ui.add(egui::Button::new(if it { "Annulla" } else { "Cancel" }).min_size(egui::vec2(90.0, 30.0))).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            self.close = true;
                         }
                     });
+                }
+                Phase::Elevating(_) => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(egui::RichText::new(if it { "Servono i diritti di amministratore: Windows chiederà conferma." } else { "Administrator rights are needed: Windows will ask you to confirm." }).strong());
+                    });
+                    ui.label(egui::RichText::new(if it { "Conferma la finestra di Windows per continuare l'installazione." } else { "Confirm the Windows window to continue the installation." }).small().weak());
+                }
+                Phase::Declined => {
+                    ui.colored_label(orange, if it { "Servono i diritti di amministratore, ma Windows non li ha concessi." } else { "Administrator rights are needed, but Windows did not grant them." });
+                    if self.update {
+                        ui.label(if it {
+                            "Aggiornamento annullato: il programma installato non è stato modificato e funziona come prima."
+                        } else {
+                            "Update cancelled: the installed program was not changed and works as before."
+                        });
+                        if ui.button(if it { "Chiudi" } else { "Close" }).clicked() {
+                            self.close = true;
+                        }
+                    } else {
+                        ui.label(if it {
+                            "L'installazione per tutti gli utenti non è stata eseguita. Puoi installare «Solo per me»: funziona senza diritti di amministratore."
+                        } else {
+                            "The installation for all users was not done. You can install \"Only for me\" instead: it works without administrator rights."
+                        });
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.add(egui::Button::new(egui::RichText::new(if it { "Installa solo per me" } else { "Install only for me" }).strong()).min_size(egui::vec2(160.0, 30.0))).clicked() {
+                                if same_path(Path::new(self.dir.trim()), &self.roots.install_dir(Scope::AllUsers)) {
+                                    self.dir = self.roots.install_dir(Scope::CurrentUser).display().to_string();
+                                }
+                                self.scope = Scope::CurrentUser;
+                                self.start();
+                            }
+                            if ui.button(if it { "Indietro" } else { "Back" }).clicked() {
+                                self.phase = Phase::Ready;
+                            }
+                        });
+                    }
                 }
                 Phase::Done(Ok(exe)) => {
                     ui.label(egui::RichText::new(if it { "Installazione completata." } else { "Installation complete." }).strong().size(16.0));
                     ui.label(exe.display().to_string());
+                    for n in &self.notes {
+                        ui.label(egui::RichText::new(n).small());
+                    }
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.button(if it { "Avvia Flowchart Master" } else { "Start Flowchart Master" }).clicked() {
-                            let _ = std::process::Command::new(exe).spawn();
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            launch_program(exe, self.elevated);
+                            self.close = true;
                         }
                         if ui.button(if it { "Chiudi" } else { "Close" }).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            self.close = true;
                         }
                     });
                 }
@@ -1019,6 +1569,9 @@ impl eframe::App for SetupApp {
                 }
             }
         });
+        if self.close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         // diagnostic picture of the installer window
         if let Some(out) = self.shot.clone() {
             if self.frame == 30 {
@@ -1037,6 +1590,165 @@ impl eframe::App for SetupApp {
             }
             ctx.request_repaint();
         }
+    }
+}
+
+// ------------------------------------------------------------------ checks of the install logic (test folders only)
+
+type Checks = Vec<(&'static str, bool)>;
+
+fn touch(p: &Path) {
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, "x");
+}
+
+/// A pretend PC under `base` with a version 1.2.0 installation (old folder name), the
+/// person's own files next to it, shortcuts and a settings file.
+fn fixture(base: &Path) -> Roots {
+    let _ = std::fs::remove_dir_all(base);
+    let r = Roots::under(base);
+    for f in ["FlowchartMaster.exe", "USER_GUIDE.md", "install.json", "samples\\org_corporate_en.orgm", "samples\\flow_process_it.png", "samples\\my own.orgm", "notes.txt"] {
+        touch(&r.legacy_dir().join(f));
+    }
+    touch(&r.start_link(Scope::CurrentUser));
+    touch(&r.desktop_link(Scope::CurrentUser));
+    touch(&base.join("Roaming\\Flowchart Master\\settings.json"));
+    r
+}
+
+fn check_dirs(base: &Path) -> Checks {
+    let r = Roots::under(base);
+    let real = Roots::real();
+    let pf = std::env::var("ProgramFiles").unwrap_or_default().to_lowercase();
+    let c = vec![
+        ("all users folder is Program Files\\FlowchartMaster", r.install_dir(Scope::AllUsers) == base.join("Program Files").join("FlowchartMaster")),
+        ("current user folder is Programs\\FlowchartMaster", r.install_dir(Scope::CurrentUser) == base.join("Local\\Programs").join("FlowchartMaster")),
+        ("old folder keeps the name with a space", r.legacy_dir().ends_with("Flowchart Master") && r.legacy_dir() != r.install_dir(Scope::CurrentUser)),
+        ("shortcuts follow the mode", r.start_link(Scope::AllUsers).starts_with(&r.start_menu_common) && r.desktop_link(Scope::CurrentUser).starts_with(&r.desktop_user) && r.desktop_link(Scope::AllUsers).starts_with(&r.desktop_public)),
+        ("real all users folder is inside the real Program Files", pf.is_empty() || real.install_dir(Scope::AllUsers).display().to_string().to_lowercase().starts_with(&pf)),
+        ("registry keys per mode", Scope::AllUsers.uninstall_key().starts_with("HKLM\\") && Scope::CurrentUser.classes() == "HKCU\\Software\\Classes"),
+    ];
+    let _ = std::fs::remove_dir_all(base);
+    c
+}
+
+fn check_detect(base: &Path) -> Checks {
+    let r = fixture(base);
+    let old = r.legacy_dir();
+    let none = find_installs(&r, [None, None]);
+    let reg = find_installs(&r, [Some((old.clone(), "1.2.0".into())), None]);
+    let stale = find_installs(&r, [Some((base.join("missing"), "1.0.0".into())), None]);
+    let empty = find_installs(&Roots::under(&base.join("other")), [None, None]);
+    touch(&r.install_dir(Scope::AllUsers).join(EXE_NAME));
+    let both = find_installs(&r, [None, None]);
+    let custom = Install { dir: base.join("D\\Tools\\FM"), scope: Scope::CurrentUser, version: String::new() };
+    let c = vec![
+        ("old folder found without registry", none.len() == 1 && none[0].dir == old && none[0].scope == Scope::CurrentUser),
+        ("registry entry not listed twice, version read", reg.len() == 1 && reg[0].version == "1.2.0"),
+        ("registry entry without program is ignored", stale.len() == 1 && stale[0].dir == old),
+        ("nothing found on a clean PC", empty.is_empty()),
+        ("all users folder found and told apart", both.iter().any(|i| i.scope == Scope::AllUsers && i.dir == r.install_dir(Scope::AllUsers))),
+        ("update from the old folder moves to the new standard one", update_target(&none[..1], &r) == Some((Scope::CurrentUser, r.install_dir(Scope::CurrentUser)))),
+        ("update keeps an all users installation", update_target(&both[..1], &r) == Some((Scope::AllUsers, r.install_dir(Scope::AllUsers)))),
+        ("update keeps a folder the person chose", update_target(&[custom.clone()], &r) == Some((Scope::CurrentUser, custom.dir.clone()))),
+        ("no update target without installation", update_target(&[], &r).is_none()),
+    ];
+    let _ = std::fs::remove_dir_all(base);
+    c
+}
+
+fn check_cleanup(base: &Path) -> Checks {
+    let r = fixture(base);
+    let old = Install { dir: r.legacy_dir(), scope: Scope::CurrentUser, version: "1.2.0".into() };
+    let start = r.start_link(Scope::CurrentUser);
+    let plan = plan_cleanup(&old, &r, &[start.clone()], true);
+    let all = Install { dir: r.install_dir(Scope::AllUsers), scope: Scope::AllUsers, version: String::new() };
+    let full = plan_cleanup(&old, &r, &[], false);
+    let full_all = plan_cleanup(&all, &r, &[], false);
+    let names: Vec<String> = plan.files.iter().map(|f| f.file_name().unwrap().to_string_lossy().to_string()).collect();
+    let left = apply_files(&plan);
+    let (settings, mine, notes) = (base.join("Roaming\\Flowchart Master\\settings.json"), old.dir.join("samples\\my own.orgm"), old.dir.join("notes.txt"));
+    let kept = settings.is_file() && mine.is_file() && notes.is_file() && old.dir.is_dir() && start.is_file();
+    let gone = !old.dir.join(EXE_NAME).exists() && !old.dir.join("install.json").exists() && !old.dir.join("samples\\org_corporate_en.orgm").exists() && !r.desktop_link(Scope::CurrentUser).exists();
+    let _ = std::fs::remove_file(&mine);
+    let _ = std::fs::remove_file(&notes);
+    let _ = apply_files(&plan);
+    let c = vec![
+        ("plan lists only program files and setup samples", plan.files.len() == 5 && !names.iter().any(|n| n == "my own.orgm" || n == "notes.txt")),
+        ("shortcut the new install made is kept, the other goes", plan.links == vec![r.desktop_link(Scope::CurrentUser)]),
+        ("same mode: registry keys are left to the new install", plan.reg_keys.is_empty()),
+        ("other mode: its three registry keys go", full.reg_keys.len() == 3 && full.reg_keys.iter().all(|k| k.starts_with("HKCU\\")) && full_all.reg_keys.iter().all(|k| k.starts_with("HKLM\\"))),
+        ("nothing in use: nothing left to schedule", left.is_empty()),
+        ("program files and old shortcut deleted", gone),
+        ("settings and the person's files stay, folder stays", kept),
+        ("once empty the old folder disappears", !old.dir.exists() && settings.is_file()),
+    ];
+    let _ = std::fs::remove_dir_all(base);
+    c
+}
+
+fn check_args() -> Checks {
+    let a = SetupArgs { scope: Some(Scope::AllUsers), dir: Some("C:\\Program Files\\FlowchartMaster".into()), desktop: Some(true), start_menu: Some(false), launch: Some(true), run_now: true, update: true };
+    let back = SetupArgs::parse(&a.to_args());
+    vec![
+        ("choices survive the administrator relaunch", back == a),
+        ("a path with spaces is quoted", quote_arg("C:\\Program Files\\x") == "\"C:\\Program Files\\x\"" && quote_arg("--install") == "--install"),
+        ("plain --install --update carries no choices", SetupArgs::parse(&["x".to_string(), "--install".to_string(), "--update".to_string()]) == SetupArgs { update: true, ..Default::default() }),
+    ]
+}
+
+/// Self-test: the folder choice, detection of the old installation and what is removed,
+/// on test folders under `base` (nothing real is read or written).
+pub fn selftest_install(base: &Path) -> (bool, String) {
+    let mut all = check_dirs(&base.join("dirs"));
+    all.extend(check_detect(&base.join("detect")));
+    all.extend(check_cleanup(&base.join("cleanup")));
+    all.extend(check_args());
+    let _ = std::fs::remove_dir_all(base);
+    let failed: Vec<&str> = all.iter().filter(|c| !c.1).map(|c| c.0).collect();
+    let detail = if failed.is_empty() { format!("{} checks passed (folders per mode, old installation found, what is removed, administrator relaunch arguments)", all.len()) } else { format!("failed: {}", failed.join("; ")) };
+    (failed.is_empty(), detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(n: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("fm_install_test_{}_{}", std::process::id(), n))
+    }
+
+    fn all_ok(checks: Checks) {
+        let bad: Vec<&str> = checks.iter().filter(|c| !c.1).map(|c| c.0).collect();
+        assert!(bad.is_empty(), "failed: {:?}", bad);
+    }
+
+    #[test]
+    fn folders_per_mode() {
+        all_ok(check_dirs(&tmp("dirs")));
+    }
+
+    #[test]
+    fn old_installation_is_detected() {
+        all_ok(check_detect(&tmp("detect")));
+    }
+
+    #[test]
+    fn only_program_files_are_removed() {
+        all_ok(check_cleanup(&tmp("cleanup")));
+    }
+
+    #[test]
+    fn administrator_relaunch_arguments() {
+        all_ok(check_args());
+    }
+
+    #[test]
+    fn selftest_passes() {
+        let (ok, detail) = selftest_install(&tmp("self"));
+        assert!(ok, "{}", detail);
     }
 }
 
